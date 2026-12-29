@@ -15,10 +15,6 @@ final class McpJson {
     private McpJson() {
     }
 
-    static ObjectMapper mapper() {
-        return MAPPER;
-    }
-
     static String write(Object value) {
         return MAPPER.writeValueAsString(value);
     }

@@ -88,14 +88,16 @@ class RunalyzeMetricsProviderTest {
     }
 
     @Test
-    void selectsNightlyRmssdAndConvertsUnitsWhenDefined() {
+    void prefersNightlyRmssdOverAwakeOrUnspecifiedMeasurements() {
         CapturingClient client = new CapturingClient(Map.of(
                 "get_sleep_summary", "{\"items\":[]}",
                 "get_hrv_trend", "{\"items\":["
                         + "{\"date\":\"2026-12-29\",\"metric\":\"RMSSD\",\"measurement_type\":\"awake\","
-                        + "\"hrv\":0.061,\"unit\":\"s\"},"
-                        + "{\"date\":\"2026-12-29\",\"metric\":\"RMSSD\",\"measurement_type\":\"asleep\","
-                        + "\"hrv\":0.052,\"unit\":\"s\"},"
+                        + "\"hrv\":60.0,\"unit\":\"ms\",\"datetime\":\"2026-12-29T03:00:00Z\"},"
+                        + "{\"date\":\"2026-12-29\",\"metric\":\"RMSSD\",\"measurement_type\":\"overnight\","
+                        + "\"hrv\":52.0,\"unit\":\"ms\",\"datetime\":\"2026-12-29T02:00:00Z\"},"
+                        + "{\"date\":\"2026-12-29\",\"metric\":\"RMSSD\",\"measurement_type\":null,"
+                        + "\"hrv\":65.0,\"unit\":\"ms\",\"datetime\":\"2026-12-29T04:00:00Z\"},"
                         + "{\"date\":\"2026-12-29\",\"metric\":\"SDNN\",\"measurement_type\":\"asleep\","
                         + "\"hrv\":71.0,\"unit\":\"ms\"}]}",
                 "get_calculations", "{\"hrvBaseline\":55.0}",
@@ -107,6 +109,16 @@ class RunalyzeMetricsProviderTest {
         assertNotNull(metrics.hrv());
         assertEquals(52.0, metrics.hrv().rmssdMs(), 0.0001);
         assertEquals(55.0, metrics.hrv().baselineMs(), 0.0001);
+    }
+
+    @Test
+    void rejectsUnsupportedHrvUnitsInsteadOfConvertingUnverifiedUnits() {
+        Map<String, String> responses = validEmptyResponses();
+        responses.put("get_hrv_trend", "{\"items\":["
+                + "{\"date\":\"2026-12-29\",\"metric\":\"RMSSD\",\"measurement_type\":\"asleep\","
+                + "\"hrv\":0.052,\"unit\":\"s\"}]}");
+
+        assertInvalidResponse(responses);
     }
 
     @Test
@@ -149,19 +161,82 @@ class RunalyzeMetricsProviderTest {
     }
 
     @Test
-    void rejectsSchemaViolationsInsteadOfReturningEmptyMetrics() {
+    void includesDateOnlyActivitiesWithinLocalDateWindowWhenTimestampIsMissing() {
         CapturingClient client = new CapturingClient(Map.of(
-                "get_sleep_summary", "{\"items\":\"not-an-array\"}",
+                "get_sleep_summary", "{\"items\":[]}",
                 "get_hrv_trend", "{\"items\":[]}",
                 "get_calculations", "{}",
-                "get_activities", "{\"items\":[]}"));
+                "get_activities", "{\"items\":["
+                        + "{\"id\":1,\"sport\":\"Running\",\"date\":\"2026-12-28\",\"duration\":1800},"
+                        + "{\"id\":2,\"sport\":\"Running\",\"date\":\"2026-12-27\",\"duration\":1800},"
+                        + "{\"id\":3,\"sport\":\"Running\",\"date\":\"2026-12-30\",\"duration\":1800}]}"));
         RunalyzeMetricsProvider provider = new RunalyzeMetricsProvider(client, FIXED_CLOCK, BERLIN);
 
+        TrainingMetrics metrics = provider.loadMetrics(DAY);
+
+        assertEquals(List.of(new ActivitySummary(1L, DAY.minusDays(1), "Running", 30, null, null)),
+                metrics.recentActivities());
+    }
+
+    @Test
+    void rejectsSchemaViolationsInsteadOfReturningEmptyMetrics() {
+        Map<String, String> responses = validEmptyResponses();
+        responses.put("get_sleep_summary", "{\"items\":\"not-an-array\"}");
+
+        McpClientException exception = assertInvalidResponse(responses);
+
+        assertFalse(exception.getMessage().contains("not-an-array"));
+    }
+
+    @Test
+    void rejectsMalformedPayloadsAndMissingRequiredFields() {
+        List<Map<String, String>> invalidCases = List.of(
+                Map.of("get_sleep_summary", "not-json"),
+                Map.of("get_sleep_summary", "[]"),
+                Map.of("get_sleep_summary", ""),
+                Map.of("get_sleep_summary", "{\"items\":[{\"date\":\"2026-12-29\","
+                        + "\"duration\":444,\"quality\":78,\"is_nap\":false}]}"),
+                Map.of("get_sleep_summary", "{\"items\":[{\"date\":\"2026-12-29\","
+                        + "\"duration\":444,\"unit\":\"min\"}]}"),
+                Map.of("get_sleep_summary", "{\"items\":[{\"date\":\"2026-12-29\","
+                        + "\"quality\":78,\"unit\":\"min\",\"is_nap\":false}]}"),
+                Map.of("get_sleep_summary", "{\"items\":[{\"date\":\"2026-12-29\","
+                        + "\"duration\":444,\"unit\":\"hours\",\"is_nap\":false}]}"),
+                Map.of("get_sleep_summary", "{\"items\":[{\"date\":\"not-a-date\","
+                        + "\"duration\":444,\"unit\":\"min\",\"is_nap\":false}]}"),
+                Map.of("get_hrv_trend", "{\"items\":[{\"date\":\"2026-12-29\","
+                        + "\"metric\":\"RMSSD\",\"measurement_type\":\"asleep\",\"unit\":\"ms\"}]}"),
+                Map.of("get_hrv_trend", "{\"items\":[{\"date\":\"2026-12-29\","
+                        + "\"metric\":\"RMSSD\",\"measurement_type\":\"asleep\","
+                        + "\"hrv\":52.0,\"unit\":\"ms\",\"datetime\":\"not-a-timestamp\"}]}"),
+                Map.of("get_activities", "{\"items\":[{\"id\":1,\"sport\":\"Running\","
+                        + "\"date\":\"2026-12-29\",\"datetime\":\"2026-12-29T05:00:00+01:00\"}]}"),
+                Map.of("get_activities", "{\"items\":[{\"id\":1,\"sport\":\"Running\","
+                        + "\"date\":\"2026-12-29\",\"datetime\":\"not-a-timestamp\","
+                        + "\"duration\":1800}]}"));
+        for (Map<String, String> override : invalidCases) {
+            Map<String, String> responses = validEmptyResponses();
+            responses.putAll(override);
+            assertInvalidResponse(responses);
+        }
+    }
+
+    private McpClientException assertInvalidResponse(Map<String, String> responses) {
+        RunalyzeMetricsProvider provider = new RunalyzeMetricsProvider(
+                new CapturingClient(responses), FIXED_CLOCK, BERLIN);
         McpClientException exception = assertThrows(
                 McpClientException.class, () -> provider.loadMetrics(DAY));
-
         assertTrue(exception.getMessage().contains("invalid response"));
-        assertFalse(exception.getMessage().contains("not-an-array"));
+        return exception;
+    }
+
+    private Map<String, String> validEmptyResponses() {
+        Map<String, String> responses = new LinkedHashMap<>();
+        responses.put("get_sleep_summary", "{\"items\":[]}");
+        responses.put("get_hrv_trend", "{\"items\":[]}");
+        responses.put("get_calculations", "{}");
+        responses.put("get_activities", "{\"items\":[]}");
+        return responses;
     }
 
     @Test

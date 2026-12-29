@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -78,21 +79,15 @@ public class RunalyzeMcpClient implements McpClient {
         McpSchema.CallToolRequest request = McpSchema.CallToolRequest.builder(toolName)
                 .arguments(toolArguments)
                 .build();
-        try {
+        return executeSanitised(toolName, () -> {
             McpSchema.CallToolResult result = sdkClient().callTool(request);
             return extractResult(toolName, result);
-        } catch (McpClientException e) {
-            resetClient();
-            throw e;
-        } catch (RuntimeException e) {
-            resetClient();
-            throw translateFailure(toolName, e);
-        }
+        });
     }
 
     @Override
     public List<McpToolContract> listTools() {
-        try {
+        return executeSanitised("tools/list", () -> {
             McpSchema.ListToolsResult result = sdkClient().listTools();
             List<McpToolContract> contracts = new ArrayList<>();
             if (result.tools() != null) {
@@ -105,12 +100,18 @@ public class RunalyzeMcpClient implements McpClient {
                 }
             }
             return List.copyOf(contracts);
+        });
+    }
+
+    private <T> T executeSanitised(String action, Supplier<T> operation) {
+        try {
+            return operation.get();
         } catch (McpClientException e) {
             resetClient();
             throw e;
         } catch (RuntimeException e) {
             resetClient();
-            throw translateFailure("tools/list", e);
+            throw translateFailure(action, e);
         }
     }
 

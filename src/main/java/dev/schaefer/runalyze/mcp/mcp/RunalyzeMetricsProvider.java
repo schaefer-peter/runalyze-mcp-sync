@@ -22,6 +22,7 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
@@ -97,17 +98,18 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
         JsonNode items = requireItems(root, TOOL_GET_SLEEP_SUMMARY);
         for (JsonNode item : items) {
             requireObject(item, TOOL_GET_SLEEP_SUMMARY);
-            if (optionalBoolean(item, "is_nap", TOOL_GET_SLEEP_SUMMARY)) {
-                continue;
-            }
+            boolean isNap = requiredBoolean(item, "is_nap", TOOL_GET_SLEEP_SUMMARY);
             LocalDate date = itemDate(item, TOOL_GET_SLEEP_SUMMARY);
-            if (!targetDate.equals(date)) {
+            if (isNap || !targetDate.equals(date)) {
                 continue;
             }
-            Double durationMinutes = optionalDouble(item, "duration", TOOL_GET_SLEEP_SUMMARY);
-            Double durationHours = durationMinutes == null ? null : durationMinutes / 60.0;
+            Double durationMinutes = requiredDouble(item, "duration", TOOL_GET_SLEEP_SUMMARY);
+            String unit = requiredString(item, "unit", TOOL_GET_SLEEP_SUMMARY);
+            if (!"min".equalsIgnoreCase(unit)) {
+                throw McpJson.invalidResponse(TOOL_GET_SLEEP_SUMMARY);
+            }
             Double quality = optionalDouble(item, "quality", TOOL_GET_SLEEP_SUMMARY);
-            return new SleepMetrics(targetDate, durationHours, quality);
+            return new SleepMetrics(targetDate, durationMinutes / 60.0, quality);
         }
         return null;
     }
@@ -152,23 +154,19 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
         if (measurementType == null) {
             return 2;
         }
-        if ("asleep".equalsIgnoreCase(measurementType)) {
+        String normalized = measurementType.trim().toLowerCase(Locale.ROOT);
+        if ("asleep".equals(normalized) || "overnight".equals(normalized)) {
             return 0;
         }
-        if ("awake".equalsIgnoreCase(measurementType)) {
+        if ("awake".equals(normalized)) {
             return 1;
         }
         return 2;
     }
 
     private Double toMilliseconds(double value, String unit, String toolName) {
-        if (unit == null || unit.isBlank()
-                || "ms".equalsIgnoreCase(unit)
-                || "milliseconds".equalsIgnoreCase(unit)) {
+        if (unit == null || "ms".equalsIgnoreCase(unit.trim())) {
             return value;
-        }
-        if ("s".equalsIgnoreCase(unit) || "seconds".equalsIgnoreCase(unit)) {
-            return value * 1000.0;
         }
         throw McpJson.invalidResponse(toolName);
     }
@@ -206,10 +204,13 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
                 }
             } else if (activityDate.isBefore(logicalDate.minusDays(1))
                     || activityDate.isAfter(logicalDate)) {
+                // The verified get_activities schema may omit datetime. In that case the
+                // rolling 24-hour window degrades to date precision: previous local day
+                // and today, rather than claiming a precise 24-hour window.
                 continue;
             }
-            Double seconds = optionalDouble(item, "duration", TOOL_GET_ACTIVITIES);
-            Integer durationMinutes = seconds == null ? null : (int) Math.round(seconds / 60.0);
+            Double seconds = requiredDouble(item, "duration", TOOL_GET_ACTIVITIES);
+            Integer durationMinutes = (int) Math.round(seconds / 60.0);
             Double distanceKm = optionalDouble(item, "distance", TOOL_GET_ACTIVITIES);
             activities.add(new ActivitySummary(
                     id, activityDate, sport, durationMinutes, distanceKm, null));
@@ -248,23 +249,27 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
     }
 
     private LocalDate parseDateTimeAsDate(String text, String toolName) {
+        return parseInstant(text, toolName).atZone(zoneId).toLocalDate();
+    }
+
+    private Instant parseInstant(String text, String toolName) {
         try {
-            return OffsetDateTime.parse(text).atZoneSameInstant(zoneId).toLocalDate();
+            return OffsetDateTime.parse(text).toInstant();
         } catch (DateTimeParseException ignored) {
             // Try other verified ISO-8601 forms below.
         }
         try {
-            return ZonedDateTime.parse(text).withZoneSameInstant(zoneId).toLocalDate();
+            return ZonedDateTime.parse(text).toInstant();
         } catch (DateTimeParseException ignored) {
             // Try local date-time and instant below.
         }
         try {
-            return LocalDateTime.parse(text).atZone(zoneId).toLocalDate();
+            return LocalDateTime.parse(text).atZone(zoneId).toInstant();
         } catch (DateTimeParseException ignored) {
             // Try instant below.
         }
         try {
-            return Instant.parse(text).atZone(zoneId).toLocalDate();
+            return Instant.parse(text);
         } catch (DateTimeParseException e) {
             throw McpJson.invalidResponse(toolName);
         }
@@ -275,26 +280,7 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
         if (dateTime == null) {
             return null;
         }
-        try {
-            return OffsetDateTime.parse(dateTime).toInstant();
-        } catch (DateTimeParseException ignored) {
-            // Try zoned/local/instant forms below.
-        }
-        try {
-            return ZonedDateTime.parse(dateTime).toInstant();
-        } catch (DateTimeParseException ignored) {
-            // Try local date-time and instant below.
-        }
-        try {
-            return LocalDateTime.parse(dateTime).atZone(zoneId).toInstant();
-        } catch (DateTimeParseException ignored) {
-            // Try instant below.
-        }
-        try {
-            return Instant.parse(dateTime);
-        } catch (DateTimeParseException e) {
-            throw McpJson.invalidResponse(toolName);
-        }
+        return parseInstant(dateTime, toolName);
     }
 
     private Instant itemTimestamp(JsonNode item) {
@@ -302,19 +288,12 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
         if (dateTime == null) {
             return null;
         }
-        try {
-            return OffsetDateTime.parse(dateTime).toInstant();
-        } catch (DateTimeParseException ignored) {
-            return null;
-        }
+        return parseInstant(dateTime, TOOL_GET_HRV_TREND);
     }
 
-    private boolean optionalBoolean(JsonNode parent, String field, String toolName) {
+    private boolean requiredBoolean(JsonNode parent, String field, String toolName) {
         JsonNode node = parent.get(field);
-        if (node == null || node.isNull()) {
-            return false;
-        }
-        if (!node.isBoolean()) {
+        if (node == null || !node.isBoolean()) {
             throw McpJson.invalidResponse(toolName);
         }
         return node.booleanValue();
@@ -329,6 +308,14 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
             throw McpJson.invalidResponse(toolName);
         }
         return node.doubleValue();
+    }
+
+    private Double requiredDouble(JsonNode parent, String field, String toolName) {
+        Double value = optionalDouble(parent, field, toolName);
+        if (value == null) {
+            throw McpJson.invalidResponse(toolName);
+        }
+        return value;
     }
 
     private String optionalString(JsonNode parent, String field, String toolName) {
