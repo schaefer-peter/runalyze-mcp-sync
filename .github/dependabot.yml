@@ -46,3 +46,8 @@ updates:
       - "docker"
     commit-message:
       prefix: "build(deps)"
+    ignore:
+      # The project targets Java 21; only allow base image updates within Java 21.
+      - dependency-name: "eclipse-temurin"
+        update-types:
+          - "version-update:semver-major"
