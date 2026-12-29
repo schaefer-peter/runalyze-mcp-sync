@@ -21,8 +21,10 @@ public class HealthResource {
     private final String applicationVersion;
 
     public HealthResource(
-            @ConfigProperty(name = "quarkus.application.name", defaultValue = "runalyze-mcp-sync") String applicationName,
-            @ConfigProperty(name = "quarkus.application.version", defaultValue = "unknown") String applicationVersion) {
+            @ConfigProperty(name = "quarkus.application.name", defaultValue = "runalyze-mcp-sync")
+            String applicationName,
+            @ConfigProperty(name = "quarkus.application.version", defaultValue = "unknown")
+            String applicationVersion) {
         this.applicationName = applicationName;
         this.applicationVersion = applicationVersion;
     }

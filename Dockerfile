@@ -8,6 +8,7 @@ WORKDIR /workspace
 COPY gradlew ./
 COPY gradle ./gradle
 COPY settings.gradle build.gradle gradle.properties ./
+COPY config ./config
 RUN chmod +x gradlew \
     && ./gradlew --no-daemon dependencies
 

@@ -30,9 +30,9 @@ class RunalyzeMcpTransportTest {
 
     @BeforeEach
     void resetCapturedRequest() {
-        MockMcpServer.capturedPath.set(null);
-        MockMcpServer.capturedAuthorization.set(null);
-        MockMcpServer.capturedBody.set(null);
+        MockMcpServer.CAPTURED_PATH.set(null);
+        MockMcpServer.CAPTURED_AUTHORIZATION.set(null);
+        MockMcpServer.CAPTURED_BODY.set(null);
     }
 
     @Test
@@ -40,9 +40,9 @@ class RunalyzeMcpTransportTest {
         String result = client.callTool("get-sleep-data", Map.of("date", "2026-12-29"));
 
         assertEquals("{\"sleepHours\":7.5}", result);
-        assertEquals("/mcp", MockMcpServer.capturedPath.get());
-        assertEquals("Bearer test-token", MockMcpServer.capturedAuthorization.get());
-        String body = MockMcpServer.capturedBody.get();
+        assertEquals("/mcp", MockMcpServer.CAPTURED_PATH.get());
+        assertEquals("Bearer test-token", MockMcpServer.CAPTURED_AUTHORIZATION.get());
+        String body = MockMcpServer.CAPTURED_BODY.get();
         assertTrue(body.contains("\"jsonrpc\":\"2.0\""), body);
         assertTrue(body.contains("\"method\":\"tools/call\""), body);
         assertTrue(body.contains("\"name\":\"get-sleep-data\""), body);
@@ -54,9 +54,9 @@ class RunalyzeMcpTransportTest {
      */
     public static class MockMcpServer implements QuarkusTestResourceLifecycleManager {
 
-        static final AtomicReference<String> capturedPath = new AtomicReference<>();
-        static final AtomicReference<String> capturedAuthorization = new AtomicReference<>();
-        static final AtomicReference<String> capturedBody = new AtomicReference<>();
+        static final AtomicReference<String> CAPTURED_PATH = new AtomicReference<>();
+        static final AtomicReference<String> CAPTURED_AUTHORIZATION = new AtomicReference<>();
+        static final AtomicReference<String> CAPTURED_BODY = new AtomicReference<>();
 
         private HttpServer server;
 
@@ -68,9 +68,9 @@ class RunalyzeMcpTransportTest {
                 throw new IllegalStateException("Failed to start mock MCP server", e);
             }
             server.createContext("/mcp", exchange -> {
-                capturedPath.set(exchange.getRequestURI().getPath());
-                capturedAuthorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
-                capturedBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                CAPTURED_PATH.set(exchange.getRequestURI().getPath());
+                CAPTURED_AUTHORIZATION.set(exchange.getRequestHeaders().getFirst("Authorization"));
+                CAPTURED_BODY.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
 
                 String responseJson = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":["
                         + "{\"type\":\"text\",\"text\":\"{\\\"sleepHours\\\":7.5}\"}],\"isError\":false}}";
