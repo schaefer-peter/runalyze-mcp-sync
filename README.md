@@ -103,7 +103,9 @@ Placeholder / next step:
 ├── config
 │   ├── checkstyle/checkstyle.xml
 │   └── spotbugs/exclude.xml
-├── scripts/setup-branch-protection.sh
+├── scripts
+│   ├── setup-actions-policy.sh
+│   └── setup-branch-protection.sh
 ├── .github
 │   ├── dependabot.yml
 │   ├── pull_request_template.md
@@ -231,9 +233,22 @@ To review Dependabot pull requests as well, add the key as a Dependabot secret:
 
 The workflow uses `pull_request_target` and checks out only the review script from the base commit
 (`github.event.pull_request.base.sha`), so no code from the pull request is executed. The review
-script only uses the Python standard library, filters binary/generated files, truncates very large
-diffs (default 60,000 characters, configurable via `MAX_DIFF_CHARS`) and treats the diff as
-untrusted input.
+job is limited to pull requests whose head branch lives in this repository
+(`github.event.pull_request.head.repo.full_name == github.repository`); draft and fork pull requests
+are skipped.
+
+Since December 2026, GitHub blocks `pull_request_target` by default in public repositories unless
+an Actions event policy explicitly allows it. This repository has an active Actions policy
+(`Allow AI code review pull_request_target`) that permits the event only for
+`.github/workflows/ai-review.yml`. The policy can be created or updated with:
+
+```bash
+./scripts/setup-actions-policy.sh
+```
+
+The review script only uses the Python standard library, filters binary/generated files, truncates
+very large diffs (default 60,000 characters, configurable via `MAX_DIFF_CHARS`) and treats the diff
+as untrusted input.
 
 Note: because the workflow file must exist on the base branch for `pull_request_target`, it only
 starts reviewing pull requests after this initial setup has been merged into `main`.
