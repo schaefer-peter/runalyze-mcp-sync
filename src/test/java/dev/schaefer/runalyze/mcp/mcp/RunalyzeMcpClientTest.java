@@ -1,105 +1,142 @@
 package dev.schaefer.runalyze.mcp.mcp;
 
-import jakarta.ws.rs.ProcessingException;
+import io.quarkus.test.common.QuarkusTestResource;
+import io.quarkus.test.junit.QuarkusTest;
+import jakarta.inject.Inject;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 
+import java.net.ServerSocket;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+@QuarkusTest
+@QuarkusTestResource(FakeRunalyzeMcpServer.class)
 class RunalyzeMcpClientTest {
 
-    @Test
-    void sendsJsonRpcToolsCallAndReturnsJoinedTextContent() {
-        AtomicReference<String> capturedAuthorization = new AtomicReference<>();
-        AtomicReference<McpRpcRequest> capturedRequest = new AtomicReference<>();
-        RunalyzeMcpTransport transport = (authorization, request) -> {
-            capturedAuthorization.set(authorization);
-            capturedRequest.set(request);
-            return new McpRpcResponse(
-                    "2.0",
-                    request.id(),
-                    new McpToolResult(
-                            List.of(new McpContent("text", "line one"), new McpContent("text", "line two")),
-                            false),
-                    null);
-        };
-        RunalyzeMcpClient client = new RunalyzeMcpClient(transport, "secret-token");
+    private static final ObjectMapper MAPPER = new JsonMapper();
 
-        String result = client.callTool("get-sleep-data", Map.of("page", 1));
+    @Inject
+    McpClient configuredClient;
 
-        assertEquals("line one\nline two", result);
-        assertEquals("Bearer secret-token", capturedAuthorization.get());
-        McpRpcRequest request = capturedRequest.get();
-        assertEquals("2.0", request.jsonrpc());
-        assertEquals("tools/call", request.method());
-        assertEquals("get-sleep-data", request.params().name());
-        assertEquals(Map.of("page", 1), request.params().arguments());
-        assertNotNull(request.id());
+    @BeforeEach
+    void resetServer() {
+        FakeRunalyzeMcpServer.reset();
     }
 
     @Test
-    void omitsAuthorizationHeaderWhenNoApiKeyIsConfigured() {
-        AtomicReference<String> capturedAuthorization = new AtomicReference<>("not-called");
-        RunalyzeMcpTransport transport = (authorization, request) -> {
-            capturedAuthorization.set(authorization);
-            return new McpRpcResponse(
-                    "2.0",
-                    request.id(),
-                    new McpToolResult(List.of(new McpContent("text", "ok")), false),
-                    null);
-        };
-        RunalyzeMcpClient client = new RunalyzeMcpClient(transport, "  ");
+    void configuredClientCallsToolThroughStreamableHttpWithBearerToken() {
+        String result = configuredClient.callTool(
+                "get_sleep_summary",
+                Map.of("start_date", "2026-12-29", "end_date", "2026-12-29"));
 
-        assertEquals("ok", client.callTool("ping", null));
-        assertNull(capturedAuthorization.get());
+        JsonNode expected = FakeRunalyzeMcpServer.fixture("sleep-summary-response.json");
+        assertEquals(expected, MAPPER.readTree(result));
+        assertEquals("/mcp", FakeRunalyzeMcpServer.capturedPaths().get(0));
+        assertTrue(FakeRunalyzeMcpServer.capturedAuthorizations().stream()
+                .allMatch("Bearer test-token"::equals));
+        assertTrue(FakeRunalyzeMcpServer.capturedBodies().stream()
+                .anyMatch(body -> body.contains("\"method\":\"tools/call\"")
+                        && body.contains("\"name\":\"get_sleep_summary\"")
+                        && body.contains("\"start_date\":\"2026-12-29\"")));
     }
 
     @Test
-    void throwsWhenServerReturnsJsonRpcError() {
-        RunalyzeMcpTransport transport = (authorization, request) -> new McpRpcResponse(
-                "2.0", request.id(), null, new McpRpcError(-32601, "Method not found"));
-        RunalyzeMcpClient client = new RunalyzeMcpClient(transport, "");
+    void listsAdvertisedToolContractsFromCapturedToolsListFixture() {
+        RunalyzeMcpClient client = newClient("test-token");
+
+        List<McpToolContract> contracts = client.listTools();
+
+        assertTrue(FakeRunalyzeMcpServer.capturedBodies().stream()
+                .anyMatch(body -> body.contains("\"method\":\"initialize\"")));
+        assertTrue(FakeRunalyzeMcpServer.capturedAuthorizations().stream()
+                .allMatch("Bearer test-token"::equals));
+        JsonNode fixture = FakeRunalyzeMcpServer.fixture("tools-list.json").get("tools");
+        assertEquals(fixture.size(), contracts.size());
+        for (JsonNode expectedTool : fixture) {
+            McpToolContract contract = contracts.stream()
+                    .filter(candidate -> candidate.name().equals(expectedTool.get("name").asString()))
+                    .findFirst()
+                    .orElseThrow();
+            assertEquals(expectedTool.get("description").asString(), contract.description());
+            assertEquals(expectedTool.get("inputSchema"),
+                    MAPPER.valueToTree(contract.inputSchema()));
+        }
+        assertTrue(contracts.stream().map(McpToolContract::name).toList().containsAll(
+                List.of("get_sleep_summary", "get_hrv_trend", "get_calculations", "get_activities")));
+        assertTrue(contracts.stream().allMatch(contract -> contract.outputSchema() == null));
+    }
+
+    @Test
+    void turnsAuthenticationFailuresIntoSanitisedClientErrors() {
+        FakeRunalyzeMcpServer.setFailure(FakeRunalyzeMcpServer.Failure.AUTH);
+        RunalyzeMcpClient client = newClient("test-token");
 
         McpClientException exception = assertThrows(
-                McpClientException.class, () -> client.callTool("missing", Map.of()));
+                McpClientException.class, () -> client.callTool("get_sleep_summary", Map.of()));
 
-        assertTrue(exception.getMessage().contains("Method not found"));
+        assertEquals("Runalyze MCP authentication failed", exception.getMessage());
+        assertFalse(exception.getMessage().contains("test-token"));
+        assertFalse(exception.getMessage().contains("secret-auth-body"));
     }
 
     @Test
-    void throwsWhenToolReportsAnError() {
-        RunalyzeMcpTransport transport = (authorization, request) -> new McpRpcResponse(
-                "2.0",
-                request.id(),
-                new McpToolResult(List.of(new McpContent("text", "rate limit exceeded")), true),
-                null);
-        RunalyzeMcpClient client = new RunalyzeMcpClient(transport, "");
+    void turnsProtocolErrorsIntoSanitisedClientErrors() {
+        FakeRunalyzeMcpServer.setFailure(FakeRunalyzeMcpServer.Failure.PROTOCOL_ERROR);
+        RunalyzeMcpClient client = newClient("test-token");
 
         McpClientException exception = assertThrows(
-                McpClientException.class, () -> client.callTool("get-sleep-data", Map.of()));
+                McpClientException.class, () -> client.callTool("get_sleep_summary", Map.of()));
 
-        assertTrue(exception.getMessage().contains("rate limit exceeded"));
+        assertTrue(exception.getMessage().contains("protocol error"));
+        assertFalse(exception.getMessage().contains("secret-protocol-body"));
     }
 
     @Test
-    void wrapsTransportFailures() {
-        RunalyzeMcpTransport transport = (authorization, request) -> {
-            throw new ProcessingException("connection refused");
-        };
-        RunalyzeMcpClient client = new RunalyzeMcpClient(transport, "");
+    void turnsToolErrorsIntoSanitisedClientErrors() {
+        FakeRunalyzeMcpServer.setFailure(FakeRunalyzeMcpServer.Failure.TOOL_ERROR);
+        RunalyzeMcpClient client = newClient("test-token");
 
         McpClientException exception = assertThrows(
-                McpClientException.class, () -> client.callTool("get-sleep-data", Map.of()));
+                McpClientException.class, () -> client.callTool("get_sleep_summary", Map.of()));
 
-        assertTrue(exception.getMessage().contains("Failed to reach"));
-        assertInstanceOf(ProcessingException.class, exception.getCause());
+        assertEquals("Runalyze MCP tool 'get_sleep_summary' returned an error", exception.getMessage());
+        assertFalse(exception.getMessage().contains("secret raw health payload"));
+    }
+
+    @Test
+    void turnsUnreachableServerIntoSanitisedClientError() throws Exception {
+        int unusedPort;
+        try (ServerSocket socket = new ServerSocket(0)) {
+            unusedPort = socket.getLocalPort();
+        }
+        RunalyzeMcpClient client = new RunalyzeMcpClient(
+                "http://127.0.0.1:" + unusedPort + "/mcp",
+                "test-token",
+                Duration.ofSeconds(2),
+                Duration.ofSeconds(1));
+
+        McpClientException exception = assertThrows(
+                McpClientException.class, () -> client.callTool("get_sleep_summary", Map.of()));
+
+        assertFalse(exception.getMessage().contains("test-token"));
+        assertTrue(exception.getMessage().startsWith("Runalyze MCP"));
+    }
+
+    private RunalyzeMcpClient newClient(String token) {
+        return new RunalyzeMcpClient(
+                FakeRunalyzeMcpServer.url(),
+                token,
+                Duration.ofSeconds(5),
+                Duration.ofSeconds(2));
     }
 }

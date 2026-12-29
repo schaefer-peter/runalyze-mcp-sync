@@ -1,0 +1,31 @@
+{
+  "items": [
+    {
+      "hrv": 61.0,
+      "metric": "SDNN",
+      "measurement_type": "asleep",
+      "unit": "ms",
+      "date": "2026-12-29",
+      "datetime": null,
+      "source": "Garmin"
+    },
+    {
+      "hrv": 60.0,
+      "metric": "RMSSD",
+      "measurement_type": "awake",
+      "unit": "ms",
+      "date": "2026-12-29",
+      "datetime": null,
+      "source": "Garmin"
+    },
+    {
+      "hrv": 52.0,
+      "metric": "RMSSD",
+      "measurement_type": "asleep",
+      "unit": "ms",
+      "date": "2026-12-29",
+      "datetime": null,
+      "source": "Garmin"
+    }
+  ]
+}

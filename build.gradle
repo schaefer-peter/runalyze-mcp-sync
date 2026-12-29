@@ -27,9 +27,8 @@ dependencies {
     implementation 'io.quarkus:quarkus-rest-jackson'
     implementation 'io.quarkus:quarkus-jackson'
 
-    // REST client for the Runalyze MCP server
-    implementation 'io.quarkus:quarkus-rest-client'
-    implementation 'io.quarkus:quarkus-rest-client-jackson'
+    // Official MCP Java SDK (Streamable HTTP transport, Jackson 3 JSON binding)
+    implementation 'io.modelcontextprotocol.sdk:mcp:2.2.1'
 
     // Scheduled daily recommendations
     implementation 'io.quarkus:quarkus-scheduler'

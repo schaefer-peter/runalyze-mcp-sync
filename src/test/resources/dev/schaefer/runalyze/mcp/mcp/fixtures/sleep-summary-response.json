@@ -1,0 +1,21 @@
+{
+  "items": [
+    {
+      "duration": 444,
+      "rem_duration": 90,
+      "light_sleep_duration": 220,
+      "deep_sleep_duration": 110,
+      "awake_duration": 24,
+      "quality": 78,
+      "hr_average": 52,
+      "hr_lowest": 46,
+      "respiration_rate": 14.0,
+      "spo2_average": 96,
+      "unit": "min",
+      "date": "2026-12-29",
+      "datetime": "2026-12-28T22:30:00Z",
+      "source": "Garmin",
+      "is_nap": false
+    }
+  ]
+}
