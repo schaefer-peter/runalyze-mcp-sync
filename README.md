@@ -103,6 +103,7 @@ Placeholder / next step:
 ├── config
 │   ├── checkstyle/checkstyle.xml
 │   └── spotbugs/exclude.xml
+├── scripts/setup-branch-protection.sh
 ├── .github
 │   ├── dependabot.yml
 │   ├── pull_request_template.md
@@ -186,9 +187,18 @@ is disabled) and excludes Jackson DTO exposure warnings for the `mcp` package in
 
 ## CI, Dependabot and AI code review
 
-The `main` branch is protected: direct pushes are not allowed (not even for administrators), all
-changes must go through a pull request, and the `build` check from the CI workflow must pass. Force
-pushes and branch deletions are disabled.
+Branch protection for `main` is prepared in `scripts/setup-branch-protection.sh`. On a private
+repository with the GitHub Free plan, GitHub rejects enabling branch protection or rulesets
+("Upgrade to GitHub Pro or make this repository public"). After upgrading to GitHub Pro (or making
+the repository public), run once:
+
+```bash
+./scripts/setup-branch-protection.sh
+```
+
+The script enforces: pull requests required before merging (0 required approvals, so you can merge
+your own PRs and Dependabot PRs), the `build` status check required with the branch up to date,
+protection also applies to administrators, and force pushes and branch deletions are disabled.
 
 - **CI** (`.github/workflows/ci.yml`): runs `./gradlew build --no-daemon` on every pull request
   targeting `main` (Java 21, Gradle cache via `gradle/actions/setup-gradle`) and uploads the test,
