@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FindBugsFilter>
+    <!--
+      DTO records are deserialized by Jackson and intentionally expose their (immutable) fields.
+      TrainingMetrics and TrainingRecommendation defensively copy their lists in compact constructors.
+    -->
+    <Match>
+        <Package name="dev.schaefer.runalyze.mcp.mcp"/>
+        <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
+    </Match>
+</FindBugsFilter>

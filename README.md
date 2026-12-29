@@ -20,6 +20,8 @@ kettlebell, bodyweight and yoga.
 | JSON           | Jackson 3 (via Quarkus Jackson / REST Client Jackson)         |
 | Scheduling     | Quarkus Scheduler (Quartz cron syntax)                        |
 | Testing        | JUnit 5, Quarkus Test, Rest Assured                           |
+| Static analysis| Checkstyle 14.6.0, SpotBugs 4.10.5                            |
+| Automation     | GitHub Actions (CI + AI code review), Dependabot              |
 | Packaging      | Quarkus fast-jar, multi-stage Dockerfile, Docker Compose      |
 
 ## Architecture
@@ -98,6 +100,16 @@ Placeholder / next step:
 ├── gradle.properties
 ├── gradlew / gradlew.bat
 ├── gradle/wrapper/
+├── config
+│   ├── checkstyle/checkstyle.xml
+│   └── spotbugs/exclude.xml
+├── .github
+│   ├── dependabot.yml
+│   ├── pull_request_template.md
+│   ├── scripts/ai_review.py
+│   └── workflows
+│       ├── ci.yml
+│       └── ai-review.yml
 ├── Dockerfile
 ├── docker-compose.yml
 ├── .env.example
@@ -140,6 +152,84 @@ Run the built application:
 ```bash
 java -jar build/quarkus-app/quarkus-run.jar
 ```
+
+## Code quality and static analysis
+
+`./gradlew build` runs the JUnit tests, Checkstyle and SpotBugs as part of the `check` task.
+
+| Tool                      | Version              | Configuration                        | Reports                        |
+|---------------------------|----------------------|--------------------------------------|--------------------------------|
+| Checkstyle                | 14.6.0               | `config/checkstyle/checkstyle.xml`   | `build/reports/checkstyle/`    |
+| SpotBugs                  | 4.10.5 (plugin 6.5.15) | `config/spotbugs/exclude.xml`      | `build/reports/spotbugs/`      |
+| JUnit 5 / Quarkus Test    | Quarkus BOM          | `src/test/java`                      | `build/reports/tests/test/`    |
+
+Run the analyses individually:
+
+```bash
+./gradlew checkstyleMain checkstyleTest
+./gradlew spotbugsMain
+```
+
+Why SpotBugs instead of FindBugs or Error Prone?
+
+- **FindBugs** is no longer maintained; SpotBugs is its actively maintained successor and has a
+  stable Gradle plugin that works with Java 21 and Gradle 9.
+- **Error Prone** is a powerful compile-time checker, but integrating it into a Gradle build
+  requires patching compiler arguments and JVM exports, which is more invasive and can conflict
+  with annotation processors. It can be added later as a complementary check; SpotBugs already
+  covers the common bug patterns at bytecode level without touching the Quarkus build.
+
+Checkstyle enforces formatting, imports, naming and common coding rules; method Javadoc
+completeness is intentionally not enforced. SpotBugs analyzes production code only (`spotbugsTest`
+is disabled) and excludes Jackson DTO exposure warnings for the `mcp` package in
+`config/spotbugs/exclude.xml`.
+
+## CI, Dependabot and AI code review
+
+The `main` branch is protected: direct pushes are not allowed (not even for administrators), all
+changes must go through a pull request, and the `build` check from the CI workflow must pass. Force
+pushes and branch deletions are disabled.
+
+- **CI** (`.github/workflows/ci.yml`): runs `./gradlew build --no-daemon` on every pull request
+  targeting `main` (Java 21, Gradle cache via `gradle/actions/setup-gradle`) and uploads the test,
+  Checkstyle and SpotBugs reports as workflow artifacts.
+- **Dependabot** (`.github/dependabot.yml`): checks Gradle dependencies, GitHub Actions and Docker
+  base images weekly (Mondays) and groups minor/patch updates. Dependabot alerts and security
+  updates are enabled for the repository. Note that the Quarkus platform version in
+  `gradle.properties` is updated manually (or with `./gradlew quarkusUpdate`).
+- **AI code review** (`.github/workflows/ai-review.yml` and `.github/scripts/ai_review.py`): on
+  every non-draft pull request (opened, synchronized, reopened, ready for review) the diff is sent
+  to an OpenRouter model and the result is posted as a single pull request comment. On subsequent
+  pushes the existing comment is updated instead of creating a new one.
+
+To enable the AI review, add the OpenRouter API key as a repository secret:
+
+```bash
+gh secret set OPENROUTER_API_KEY
+```
+
+The model is configurable through a repository variable (optional; defaults to
+`anthropic/claude-haiku-5.5`):
+
+```bash
+gh variable set OPENROUTER_MODEL --body "anthropic/claude-haiku-5.5"
+```
+
+Other possible models on OpenRouter include `deepseek/deepseek-v4.1-flash-1214` (very cheap),
+`openai/gpt-5.2` or `anthropic/claude-sonnet-5` (stronger, more expensive). If the secret is not
+configured, the review job finishes successfully with a notice in the job summary. Dependabot
+pull requests run without Actions secrets, so the AI review is skipped for them (CI still runs).
+To review Dependabot pull requests as well, add the key as a Dependabot secret:
+`gh secret set OPENROUTER_API_KEY --app dependabot`.
+
+The workflow uses `pull_request_target` and checks out only the review script from the base commit
+(`github.event.pull_request.base.sha`), so no code from the pull request is executed. The review
+script only uses the Python standard library, filters binary/generated files, truncates very large
+diffs (default 60,000 characters, configurable via `MAX_DIFF_CHARS`) and treats the diff as
+untrusted input.
+
+Note: because the workflow file must exist on the base branch for `pull_request_target`, it only
+starts reviewing pull requests after this initial setup has been merged into `main`.
 
 ## REST API
 
