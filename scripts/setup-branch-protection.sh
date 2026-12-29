@@ -18,7 +18,7 @@ gh api --method PUT "repos/${repo}/branches/${branch}/protection" --input - <<'E
 {
   "required_status_checks": {
     "strict": true,
-    "contexts": ["build"]
+    "contexts": ["JUnit tests", "Checkstyle", "SpotBugs", "build"]
   },
   "enforce_admins": true,
   "required_pull_request_reviews": {

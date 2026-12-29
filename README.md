@@ -192,16 +192,23 @@ is disabled) and excludes Jackson DTO exposure warnings for the `mcp` package in
 Branch protection is active on `main`:
 
 - Direct pushes are not allowed (also for administrators); all changes must go through a pull request
-- The `build` status check from the CI workflow must pass and the branch must be up to date
+- The `JUnit tests`, `Checkstyle`, `SpotBugs` and aggregate `build` status checks from the CI
+  workflow must pass and the branch must be up to date
 - Force pushes and branch deletions are disabled
 - No approving review is required (0 approvals), so you can merge your own PRs and Dependabot PRs
 
 The configuration can be re-applied or reproduced with `./scripts/setup-branch-protection.sh`
 (branch protection for private repositories would require GitHub Pro; this repository is public).
 
-- **CI** (`.github/workflows/ci.yml`): runs `./gradlew build --no-daemon` on every pull request
-  targeting `main` (Java 21, Gradle cache via `gradle/actions/setup-gradle`) and uploads the test,
-  Checkstyle and SpotBugs reports as workflow artifacts.
+- **CI** (`.github/workflows/ci.yml`): runs on every pull request targeting `main` and reports
+  three separate status checks (Java 21, Gradle cache via `gradle/actions/setup-gradle`):
+  - **JUnit tests**: `./gradlew test --no-daemon`
+  - **Checkstyle**: `./gradlew checkstyleMain checkstyleTest --no-daemon`
+  - **SpotBugs**: `./gradlew spotbugsMain --no-daemon`
+
+  Each job uploads its reports as a workflow artifact (`junit-reports`, `checkstyle-reports`,
+  `spotbugs-reports`). A final aggregate **build** job fails if any of the three checks did not
+  succeed, and all four checks are required by branch protection.
 - **Dependabot** (`.github/dependabot.yml`): checks Gradle dependencies, GitHub Actions and Docker
   base images weekly (Mondays) and groups minor/patch updates. Dependabot alerts and security
   updates are enabled for the repository. Note that the Quarkus platform version in
