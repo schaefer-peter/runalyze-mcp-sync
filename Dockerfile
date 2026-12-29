@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # ---------- Build stage ----------
-FROM eclipse-temurin:21-jdk AS build
+FROM eclipse-temurin:25-jdk AS build
 WORKDIR /workspace
 
 # Cache Gradle wrapper and dependencies independently of the application sources
@@ -17,7 +17,7 @@ COPY src ./src
 RUN ./gradlew --no-daemon build
 
 # ---------- Runtime stage ----------
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:25-jre
 WORKDIR /deployments
 
 # curl is used by the Docker health check
