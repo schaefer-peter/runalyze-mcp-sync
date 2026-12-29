@@ -1,0 +1,25 @@
+services:
+  runalyze-mcp-sync:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: runalyze-mcp-sync:latest
+    container_name: runalyze-mcp-sync
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    environment:
+      RUNALYZE_MCP_URL: "${RUNALYZE_MCP_URL:-http://host.docker.internal:8081}"
+      RUNALYZE_MCP_API_KEY: "${RUNALYZE_MCP_API_KEY:-}"
+      COACH_SCHEDULE_CRON: "${COACH_SCHEDULE_CRON:-0 0 6 * * ?}"
+      TZ: "${TZ:-Europe/Berlin}"
+      JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:--XX:MaxRAMPercentage=75.0}"
+    extra_hosts:
+      # Lets the container reach an MCP server running on the Docker host (e.g. on a NAS)
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
