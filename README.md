@@ -207,9 +207,10 @@ The configuration can be re-applied or reproduced with `./scripts/setup-branch-p
   updates are enabled for the repository. Note that the Quarkus platform version in
   `gradle.properties` is updated manually (or with `./gradlew quarkusUpdate`).
 - **AI code review** (`.github/workflows/ai-review.yml` and `.github/scripts/ai_review.py`): on
-  every non-draft pull request (opened, synchronized, reopened, ready for review) the diff is sent
-  to an OpenRouter model and the result is posted as a single pull request comment. On subsequent
-  pushes the existing comment is updated instead of creating a new one.
+  every non-draft pull request from this repository that was not opened by Dependabot (opened,
+  synchronized, reopened, ready for review) the diff is sent to an OpenRouter model and the result
+  is posted as a single pull request comment. On subsequent pushes the existing comment is updated
+  instead of creating a new one.
 
 To enable the AI review, add the OpenRouter API key as a repository secret:
 
@@ -227,15 +228,15 @@ gh variable set OPENROUTER_MODEL --body "anthropic/claude-haiku-5.5"
 Other possible models on OpenRouter include `deepseek/deepseek-v4.1-flash-1214` (very cheap),
 `openai/gpt-5.2` or `anthropic/claude-sonnet-5` (stronger, more expensive). If the secret is not
 configured, the review job finishes successfully with a notice in the job summary. Dependabot
-pull requests run without Actions secrets, so the AI review is skipped for them (CI still runs).
-To review Dependabot pull requests as well, add the key as a Dependabot secret:
-`gh secret set OPENROUTER_API_KEY --app dependabot`.
+pull requests are explicitly excluded from the AI review (CI still runs for them). To review them
+as well, remove the `dependabot[bot]` checks from the job condition in `ai-review.yml` and add the
+key as a Dependabot secret: `gh secret set OPENROUTER_API_KEY --app dependabot`.
 
 The workflow uses `pull_request_target` and checks out only the review script from the base commit
 (`github.event.pull_request.base.sha`), so no code from the pull request is executed. The review
 job is limited to pull requests whose head branch lives in this repository
-(`github.event.pull_request.head.repo.full_name == github.repository`); draft and fork pull requests
-are skipped.
+(`github.event.pull_request.head.repo.full_name == github.repository`); draft, fork and Dependabot
+pull requests are skipped.
 
 Since December 2026, GitHub blocks `pull_request_target` by default in public repositories unless
 an Actions event policy explicitly allows it. This repository has an active Actions policy
