@@ -2,6 +2,7 @@ package dev.schaefer.runalyze.mcp.coach;
 
 import dev.schaefer.runalyze.mcp.domain.TrainingMetrics;
 import dev.schaefer.runalyze.mcp.domain.TrainingRecommendation;
+import dev.schaefer.runalyze.mcp.storage.RecommendationStore;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
@@ -9,46 +10,49 @@ import org.jboss.logging.Logger;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.Optional;
 
 /**
- * Orchestrates metric collection and recommendation generation for the current day.
+ * Orchestrates metric collection and recommendation generation for the current day and
+ * persists the latest valid recommendation.
  */
 @ApplicationScoped
 public class TrainingCoach {
 
     private static final Logger LOG = Logger.getLogger(TrainingCoach.class);
-    private static final ZoneId DEFAULT_ZONE = ZoneId.of("Europe/Berlin");
 
     private final MetricsProvider metricsProvider;
     private final RecommendationGenerator recommendationGenerator;
     private final Clock clock;
     private final ZoneId zoneId;
+    private final RecommendationStore recommendationStore;
 
     /**
-     * Creates a coach with the default timezone and system clock.
+     * Creates the coach with explicit collaborators.
      *
-     * @param metricsProvider       source of training metrics
+     * @param metricsProvider        source of training metrics
      * @param recommendationGenerator generates the recommendation
+     * @param clock                  logical clock
+     * @param zoneId                 configured IANA timezone
+     * @param recommendationStore    durable latest-recommendation store
      */
-    public TrainingCoach(
-            MetricsProvider metricsProvider, RecommendationGenerator recommendationGenerator) {
-        this(metricsProvider, recommendationGenerator, Clock.system(DEFAULT_ZONE), DEFAULT_ZONE);
-    }
-
     @Inject
     public TrainingCoach(
             MetricsProvider metricsProvider,
             RecommendationGenerator recommendationGenerator,
             Clock clock,
-            ZoneId zoneId) {
+            ZoneId zoneId,
+            RecommendationStore recommendationStore) {
         this.metricsProvider = metricsProvider;
         this.recommendationGenerator = recommendationGenerator;
         this.clock = clock;
         this.zoneId = zoneId;
+        this.recommendationStore = recommendationStore;
     }
 
     /**
-     * Loads today's metrics and derives a daily training recommendation.
+     * Loads today's metrics, derives a daily training recommendation and persists it as the
+     * latest valid recommendation.
      *
      * @return the generated recommendation
      */
@@ -56,6 +60,7 @@ public class TrainingCoach {
         LocalDate today = clock.instant().atZone(zoneId).toLocalDate();
         TrainingMetrics metrics = metricsProvider.loadMetrics(today);
         TrainingRecommendation recommendation = recommendationGenerator.recommend(metrics);
+        recommendationStore.save(recommendation);
         LOG.infof("Daily recommendation for %s: readiness=%s, score=%d, restDay=%s, primarySession=%s",
                 recommendation.date(),
                 recommendation.readiness(),
@@ -65,5 +70,14 @@ public class TrainingCoach {
                         ? "none"
                         : recommendation.primarySession().sport());
         return recommendation;
+    }
+
+    /**
+     * Returns the latest durably stored recommendation, if any.
+     *
+     * @return latest valid recommendation
+     */
+    public Optional<TrainingRecommendation> latestRecommendation() {
+        return recommendationStore.loadLatest();
     }
 }

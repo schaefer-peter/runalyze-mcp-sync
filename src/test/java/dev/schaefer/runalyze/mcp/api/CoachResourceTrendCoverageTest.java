@@ -30,6 +30,7 @@ class CoachResourceTrendCoverageTest {
     @Test
     void reportsInsufficientTrendCoverageWithoutBlockingRecommendation() {
         given()
+                .header("Authorization", "Bearer test-coach-token")
                 .when().post("/api/coach/trigger")
                 .then()
                 .statusCode(200)

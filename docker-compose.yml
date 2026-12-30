@@ -11,9 +11,15 @@ services:
     environment:
       RUNALYZE_MCP_URL: "${RUNALYZE_MCP_URL:-http://host.docker.internal:8081}"
       RUNALYZE_MCP_API_KEY: "${RUNALYZE_MCP_API_KEY:-}"
+      COACH_API_TOKEN: "${COACH_API_TOKEN:?COACH_API_TOKEN must be set in .env}"
+      COACH_DATA_DIR: /data
+      COACH_TIMEZONE: "${COACH_TIMEZONE:-Europe/Berlin}"
       COACH_SCHEDULE_CRON: "${COACH_SCHEDULE_CRON:-0 0 6 * * ?}"
-      TZ: "${TZ:-Europe/Berlin}"
+      TZ: "${COACH_TIMEZONE:-Europe/Berlin}"
       JAVA_TOOL_OPTIONS: "${JAVA_TOOL_OPTIONS:--XX:MaxRAMPercentage=75.0}"
+    volumes:
+      # Persistent data directory containing latest-recommendation.json (and future exceptions).
+      - "${COACH_DATA_DIR:-./data}:/data"
     extra_hosts:
       # Lets the container reach an MCP server running on the Docker host (e.g. on a NAS)
       - "host.docker.internal:host-gateway"

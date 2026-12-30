@@ -44,6 +44,7 @@ class WeeklyRhythmConfigBindingTest {
         assertEquals(Optional.of(Sport.YOGA), weeklyRhythm.sportFor(DayOfWeek.SATURDAY));
 
         given()
+                .header("Authorization", "Bearer test-coach-token")
                 .when().post("/api/coach/trigger")
                 .then()
                 .statusCode(200)

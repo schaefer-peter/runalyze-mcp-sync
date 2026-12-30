@@ -13,8 +13,8 @@ import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
-import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 @QuarkusTest
 @QuarkusTestResource(FakeRunalyzeMcpServer.class)
@@ -28,6 +28,7 @@ class CoachResourceTest {
     @Test
     void manualTriggerReturnsRecommendationFromFakeRunalyzeMcpServer() {
         given()
+                .header("Authorization", "Bearer test-coach-token")
                 .when().post("/api/coach/trigger")
                 .then()
                 .statusCode(200)
@@ -94,13 +95,17 @@ class CoachResourceTest {
     void toolFailureReturnsSanitisedServiceUnavailableError() {
         FakeRunalyzeMcpServer.setFailure(FakeRunalyzeMcpServer.Failure.TOOL_ERROR);
 
-        given()
+        String body = given()
+                .header("Authorization", "Bearer test-coach-token")
                 .when().post("/api/coach/trigger")
                 .then()
                 .statusCode(503)
                 .body("code", equalTo("MCP_UNAVAILABLE"))
-                .body("message", equalTo("Runalyze MCP tool 'get_sleep_summary' returned an error"))
-                .body("message", not(containsString("secret")))
-                .body("message", not(containsString("test-token")));
+                .body("correlationId", notNullValue())
+                .body("message", equalTo(null))
+                .extract().asString();
+        assertFalse(body.contains("secret"));
+        assertFalse(body.contains("test-token"));
+        assertFalse(body.contains("get_sleep_summary"));
     }
 }
