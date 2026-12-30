@@ -2,6 +2,7 @@ package dev.schaefer.runalyze.mcp.coach;
 
 import dev.schaefer.runalyze.mcp.config.ReadinessConfig;
 import dev.schaefer.runalyze.mcp.domain.ActivitySummary;
+import dev.schaefer.runalyze.mcp.domain.HrvHistory;
 import dev.schaefer.runalyze.mcp.domain.HrvMetrics;
 import dev.schaefer.runalyze.mcp.domain.Intensity;
 import dev.schaefer.runalyze.mcp.domain.MetricGroup;
@@ -9,14 +10,17 @@ import dev.schaefer.runalyze.mcp.domain.ReadinessComponent;
 import dev.schaefer.runalyze.mcp.domain.ReadinessComponentType;
 import dev.schaefer.runalyze.mcp.domain.ReadinessLevel;
 import dev.schaefer.runalyze.mcp.domain.ReadinessSource;
+import dev.schaefer.runalyze.mcp.domain.SleepHistory;
 import dev.schaefer.runalyze.mcp.domain.SleepMetrics;
 import dev.schaefer.runalyze.mcp.domain.Sport;
 import dev.schaefer.runalyze.mcp.domain.TrainingLoadMetrics;
 import dev.schaefer.runalyze.mcp.domain.TrainingMetrics;
 import dev.schaefer.runalyze.mcp.domain.TrainingRecommendation;
+import dev.schaefer.runalyze.mcp.domain.TrendAssessment;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -93,8 +97,12 @@ class RecommendationEngineTest {
         assertEquals(50, recommendation.readinessScore());
         assertEquals(List.of(MetricGroup.SLEEP, MetricGroup.HRV, MetricGroup.TRAINING_LOAD,
                 MetricGroup.ACTIVITIES), recommendation.missingMetrics());
-        assertEquals(1, recommendation.rationale().size());
+        assertEquals(3, recommendation.rationale().size());
         assertTrue(recommendation.rationale().get(0).contains("No sleep, HRV or training load data"));
+        assertTrue(recommendation.rationale().stream()
+                .anyMatch(reason -> reason.contains("Sleep trend unavailable")));
+        assertTrue(recommendation.rationale().stream()
+                .anyMatch(reason -> reason.contains("HRV trend unavailable")));
         assertEquals(3, recommendation.sessions().size());
         assertTrue(recommendation.sessions().stream().noneMatch(s -> s.intensity() == Intensity.HARD));
     }
@@ -168,6 +176,185 @@ class RecommendationEngineTest {
         assertEquals(0.35, load.configuredWeight(), 0.0001);
         assertEquals(0.35, load.effectiveWeight(), 0.0001);
         assertTrue(load.assessment().contains("TSB"));
+    }
+
+    @Test
+    void includesSleepAndHrvTrendsAsSeparateWeightedComponentsWithRationale() {
+        TrainingMetrics metrics = metricsWithTrends(
+                sleepHistory(DAY, List.of(
+                        new SleepMetrics(DAY.minusDays(7), 8.0, 90.0),
+                        new SleepMetrics(DAY.minusDays(6), 8.0, 90.0),
+                        new SleepMetrics(DAY.minusDays(5), 8.0, 90.0),
+                        new SleepMetrics(DAY.minusDays(4), 8.0, 90.0),
+                        new SleepMetrics(DAY.minusDays(3), 8.0, 90.0))),
+                60.0,
+                hrvHistory(DAY, 60.0, List.of(
+                        new HrvMetrics(DAY.minusDays(7), 66.0, null),
+                        new HrvMetrics(DAY.minusDays(6), 66.0, null),
+                        new HrvMetrics(DAY.minusDays(5), 66.0, null),
+                        new HrvMetrics(DAY.minusDays(4), 66.0, null),
+                        new HrvMetrics(DAY.minusDays(3), 66.0, null))),
+                List.of(new ActivitySummary(1L, DAY.minusDays(1), "running", 30, 5.0, null)));
+
+        TrainingRecommendation recommendation = engine.recommend(metrics);
+
+        assertEquals(5, recommendation.components().size());
+        ReadinessComponent sleepTrend = component(recommendation, ReadinessComponentType.SLEEP_TREND);
+        assertEquals(95.0, sleepTrend.score(), 0.0001);
+        assertEquals(0.10, sleepTrend.configuredWeight(), 0.0001);
+        assertEquals(0.10 / 1.20, sleepTrend.effectiveWeight(), 0.0001);
+        assertTrue(sleepTrend.assessment().contains("Seven-day sleep trend"));
+        assertTrue(sleepTrend.assessment().contains("5/7"));
+
+        ReadinessComponent hrvTrend = component(recommendation, ReadinessComponentType.HRV_TREND);
+        assertEquals(100.0, hrvTrend.score(), 0.0001);
+        assertEquals(0.10, hrvTrend.configuredWeight(), 0.0001);
+        assertEquals(0.10 / 1.20, hrvTrend.effectiveWeight(), 0.0001);
+        assertTrue(hrvTrend.assessment().contains("Seven-day HRV trend"));
+        assertTrue(hrvTrend.assessment().contains("5/7"));
+
+        assertTrue(recommendation.rationale().stream()
+                .anyMatch(reason -> reason.contains("Seven-day sleep trend")));
+        assertTrue(recommendation.rationale().stream()
+                .anyMatch(reason -> reason.contains("Seven-day HRV trend")));
+
+        TrendAssessment sleepAssessment = trend(recommendation, ReadinessComponentType.SLEEP_TREND);
+        assertTrue(sleepAssessment.available());
+        assertEquals(5, sleepAssessment.validDays());
+        assertEquals(7, sleepAssessment.windowDays());
+        assertEquals(4, sleepAssessment.minValidDays());
+        TrendAssessment hrvAssessment = trend(recommendation, ReadinessComponentType.HRV_TREND);
+        assertTrue(hrvAssessment.available());
+        assertEquals(5, hrvAssessment.validDays());
+        assertEquals(7, hrvAssessment.windowDays());
+        assertEquals(4, hrvAssessment.minValidDays());
+    }
+
+    @Test
+    void requiresConfiguredMinimumValidTrendDaysAndReportsInsufficientCoverage() {
+        RecommendationEngine configured = new RecommendationEngine(config(
+                0.30, 0.35, 0.35, 0.10, 0.10, 80, 55, 10.0, 90, 100.0, 4,
+                List.of(MetricGroup.SLEEP, MetricGroup.HRV)));
+        TrainingMetrics metrics = metricsWithTrends(
+                sleepHistory(DAY, List.of(
+                        new SleepMetrics(DAY.minusDays(7), 8.0, 90.0),
+                        new SleepMetrics(DAY.minusDays(6), 8.0, 90.0),
+                        new SleepMetrics(DAY.minusDays(5), 8.0, 90.0))),
+                60.0,
+                hrvHistory(DAY, 60.0, List.of(
+                        new HrvMetrics(DAY.minusDays(7), 66.0, null),
+                        new HrvMetrics(DAY.minusDays(6), 66.0, null),
+                        new HrvMetrics(DAY.minusDays(5), 66.0, null))),
+                List.of(new ActivitySummary(1L, DAY.minusDays(1), "running", 30, 5.0, null)));
+
+        TrainingRecommendation recommendation = configured.recommend(metrics);
+
+        assertEquals(3, recommendation.components().size());
+        assertTrue(recommendation.components().stream()
+                .noneMatch(component -> component.component() == ReadinessComponentType.SLEEP_TREND));
+        assertTrue(recommendation.components().stream()
+                .noneMatch(component -> component.component() == ReadinessComponentType.HRV_TREND));
+        TrendAssessment sleepAssessment = trend(recommendation, ReadinessComponentType.SLEEP_TREND);
+        assertFalse(sleepAssessment.available());
+        assertEquals(3, sleepAssessment.validDays());
+        assertEquals(4, sleepAssessment.minValidDays());
+        assertTrue(sleepAssessment.explanation().contains("3 of 7"));
+        assertTrue(sleepAssessment.explanation().contains("minimum 4"));
+        assertTrue(recommendation.rationale().stream()
+                .anyMatch(reason -> reason.contains("Sleep trend unavailable")
+                        && reason.contains("3 of 7") && reason.contains("minimum 4")));
+        assertTrue(recommendation.rationale().stream()
+                .anyMatch(reason -> reason.contains("HRV trend unavailable")));
+
+        RecommendationEngine fourRequired = new RecommendationEngine(config(
+                0.30, 0.35, 0.35, 0.10, 0.10, 80, 55, 10.0, 90, 100.0, 4,
+                List.of(MetricGroup.SLEEP, MetricGroup.HRV)));
+        TrainingMetrics fourNights = metricsWithTrends(
+                sleepHistory(DAY, List.of(
+                        new SleepMetrics(DAY.minusDays(7), 8.0, 90.0),
+                        new SleepMetrics(DAY.minusDays(6), 8.0, 90.0),
+                        new SleepMetrics(DAY.minusDays(5), 8.0, 90.0),
+                        new SleepMetrics(DAY.minusDays(4), 8.0, 90.0))),
+                60.0,
+                hrvHistory(DAY, 60.0, List.of()),
+                List.of(new ActivitySummary(1L, DAY.minusDays(1), "running", 30, 5.0, null)));
+        TrainingRecommendation available = fourRequired.recommend(fourNights);
+        assertTrue(trend(available, ReadinessComponentType.SLEEP_TREND).available());
+        assertNotNull(component(available, ReadinessComponentType.SLEEP_TREND));
+    }
+
+    @Test
+    void excludesMissingDaysAndOutOfWindowDaysFromTrendAverages() {
+        List<SleepMetrics> nights = new ArrayList<>();
+        nights.add(new SleepMetrics(DAY.minusDays(8), 8.0, 90.0));
+        nights.add(new SleepMetrics(DAY.minusDays(7), 5.0, 35.0));
+        nights.add(new SleepMetrics(DAY.minusDays(6), 5.0, 35.0));
+        nights.add(new SleepMetrics(DAY.minusDays(5), 8.0, 90.0));
+        nights.add(new SleepMetrics(DAY.minusDays(4), 8.0, 90.0));
+        nights.add(new SleepMetrics(DAY, 8.0, 90.0));
+
+        RecommendationEngine sleepTrendOnly = new RecommendationEngine(config(
+                0.0, 0.0, 0.0, 1.0, 0.0, 80, 55, 10.0, 90, 100.0, 4,
+                List.of(MetricGroup.SLEEP, MetricGroup.HRV)));
+        TrainingMetrics metrics = metricsWithTrends(
+                new SleepHistory(DAY.minusDays(7), DAY.minusDays(1), nights),
+                60.0,
+                hrvHistory(DAY, 60.0, List.of()),
+                List.of(new ActivitySummary(1L, DAY.minusDays(1), "running", 30, 5.0, null)));
+
+        TrainingRecommendation recommendation = sleepTrendOnly.recommend(metrics);
+
+        ReadinessComponent sleepTrend = component(recommendation, ReadinessComponentType.SLEEP_TREND);
+        assertEquals(4, trend(recommendation, ReadinessComponentType.SLEEP_TREND).validDays());
+        assertEquals(66.25, sleepTrend.score(), 0.0001);
+        assertEquals(1.0, sleepTrend.effectiveWeight(), 0.0001);
+        assertEquals(66, recommendation.readinessScore());
+    }
+
+    @Test
+    void appliesConfiguredTrendWeights() {
+        RecommendationEngine configured = new RecommendationEngine(config(
+                0.0, 0.0, 0.0, 0.75, 0.25, 80, 55, 10.0, 90, 100.0, 4,
+                List.of(MetricGroup.SLEEP, MetricGroup.HRV)));
+        TrainingMetrics metrics = metricsWithTrends(
+                sleepHistory(DAY, List.of(
+                        new SleepMetrics(DAY.minusDays(7), 8.0, 90.0),
+                        new SleepMetrics(DAY.minusDays(6), 8.0, 90.0),
+                        new SleepMetrics(DAY.minusDays(5), 8.0, 90.0),
+                        new SleepMetrics(DAY.minusDays(4), 8.0, 90.0))),
+                60.0,
+                hrvHistory(DAY, 60.0, List.of(
+                        new HrvMetrics(DAY.minusDays(7), 54.0, null),
+                        new HrvMetrics(DAY.minusDays(6), 54.0, null),
+                        new HrvMetrics(DAY.minusDays(5), 54.0, null),
+                        new HrvMetrics(DAY.minusDays(4), 54.0, null))),
+                List.of(new ActivitySummary(1L, DAY.minusDays(1), "running", 30, 5.0, null)));
+
+        TrainingRecommendation recommendation = configured.recommend(metrics);
+
+        ReadinessComponent sleepTrend = component(recommendation, ReadinessComponentType.SLEEP_TREND);
+        assertEquals(0.75, sleepTrend.configuredWeight(), 0.0001);
+        assertEquals(0.75, sleepTrend.effectiveWeight(), 0.0001);
+        ReadinessComponent hrvTrend = component(recommendation, ReadinessComponentType.HRV_TREND);
+        assertEquals(0.25, hrvTrend.configuredWeight(), 0.0001);
+        assertEquals(0.25, hrvTrend.effectiveWeight(), 0.0001);
+        // Sleep trend score 95, HRV trend ratio 54/60 = 0.90 => score 55.
+        assertEquals(85, recommendation.readinessScore());
+    }
+
+    @Test
+    void reportsTrendUnavailabilityWithoutBlockingRecommendation() {
+        TrainingRecommendation recommendation = engine.recommend(highReadinessMetrics(List.of(
+                new ActivitySummary(1L, DAY.minusDays(1), "running", 30, 5.0, null))));
+
+        assertEquals(3, recommendation.components().size());
+        assertFalse(trend(recommendation, ReadinessComponentType.SLEEP_TREND).available());
+        assertEquals(0, trend(recommendation, ReadinessComponentType.SLEEP_TREND).validDays());
+        assertTrue(recommendation.rationale().stream()
+                .anyMatch(reason -> reason.contains("Sleep trend unavailable")));
+        assertTrue(recommendation.rationale().stream()
+                .anyMatch(reason -> reason.contains("HRV trend unavailable")));
+        assertEquals(ReadinessLevel.HIGH, recommendation.readiness());
     }
 
     @Test
@@ -297,6 +484,38 @@ class RecommendationEngineTest {
                 .filter(component -> component.component() == type)
                 .findFirst()
                 .orElseThrow();
+    }
+
+    private TrendAssessment trend(
+            TrainingRecommendation recommendation, ReadinessComponentType type) {
+        return recommendation.trends().stream()
+                .filter(trend -> trend.component() == type)
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private TrainingMetrics metricsWithTrends(
+            SleepHistory sleepHistory,
+            Double hrvBaseline,
+            HrvHistory hrvHistory,
+            List<ActivitySummary> recentActivities) {
+        return new TrainingMetrics(
+                DAY,
+                new SleepMetrics(DAY, 8.0, 90.0),
+                new HrvMetrics(DAY, 70.0, hrvBaseline),
+                new TrainingLoadMetrics(DAY, 85.0, 77.0, 8.0, 0.95),
+                recentActivities,
+                null,
+                sleepHistory,
+                hrvHistory);
+    }
+
+    private SleepHistory sleepHistory(LocalDate date, List<SleepMetrics> nights) {
+        return new SleepHistory(date.minusDays(7), date.minusDays(1), nights);
+    }
+
+    private HrvHistory hrvHistory(LocalDate date, Double baseline, List<HrvMetrics> measurements) {
+        return new HrvHistory(date.minusDays(7), date.minusDays(1), baseline, measurements);
     }
 
     private ReadinessConfig config(

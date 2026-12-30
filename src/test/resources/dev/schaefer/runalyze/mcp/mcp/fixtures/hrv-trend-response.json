@@ -1,6 +1,60 @@
 {
   "items": [
     {
+      "hrv": 56.0,
+      "metric": "RMSSD",
+      "measurement_type": "asleep",
+      "unit": "ms",
+      "date": "2026-12-22",
+      "datetime": null,
+      "source": "Garmin"
+    },
+    {
+      "hrv": 58.0,
+      "metric": "RMSSD",
+      "measurement_type": "asleep",
+      "unit": "ms",
+      "date": "2026-12-23",
+      "datetime": null,
+      "source": "Garmin"
+    },
+    {
+      "hrv": 54.0,
+      "metric": "RMSSD",
+      "measurement_type": "asleep",
+      "unit": "ms",
+      "date": "2026-12-24",
+      "datetime": null,
+      "source": "Garmin"
+    },
+    {
+      "hrv": 52.0,
+      "metric": "RMSSD",
+      "measurement_type": "asleep",
+      "unit": "ms",
+      "date": "2026-12-26",
+      "datetime": null,
+      "source": "Garmin"
+    },
+    {
+      "hrv": 60.0,
+      "metric": "RMSSD",
+      "measurement_type": "asleep",
+      "unit": "ms",
+      "date": "2026-12-27",
+      "datetime": null,
+      "source": "Garmin"
+    },
+    {
+      "hrv": 57.0,
+      "metric": "RMSSD",
+      "measurement_type": "asleep",
+      "unit": "ms",
+      "date": "2026-12-28",
+      "datetime": null,
+      "source": "Garmin"
+    },
+    {
       "hrv": 61.0,
       "metric": "SDNN",
       "measurement_type": "asleep",
