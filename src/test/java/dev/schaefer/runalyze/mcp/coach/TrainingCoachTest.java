@@ -5,10 +5,14 @@ import dev.schaefer.runalyze.mcp.domain.HrvMetrics;
 import dev.schaefer.runalyze.mcp.domain.MetricGroup;
 import dev.schaefer.runalyze.mcp.domain.ReadinessLevel;
 import dev.schaefer.runalyze.mcp.domain.ReadinessSource;
+import dev.schaefer.runalyze.mcp.domain.ScheduleExceptionEntry;
+import dev.schaefer.runalyze.mcp.domain.ScheduleExceptionOutcome;
 import dev.schaefer.runalyze.mcp.domain.SleepMetrics;
+import dev.schaefer.runalyze.mcp.domain.Sport;
 import dev.schaefer.runalyze.mcp.domain.TrainingMetrics;
 import dev.schaefer.runalyze.mcp.domain.TrainingRecommendation;
 import dev.schaefer.runalyze.mcp.mcp.McpClientException;
+import dev.schaefer.runalyze.mcp.storage.JsonScheduleExceptionStore;
 import dev.schaefer.runalyze.mcp.storage.LatestRecommendationStore;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -23,6 +27,8 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -44,6 +50,7 @@ class TrainingCoachTest {
         LatestRecommendationStore store = newStore();
         TrainingCoach coach = new TrainingCoach(
                 provider, new RecommendationEngine(), CLOCK, BERLIN, store);
+        coach.scheduleExceptionStore = newExceptionStore();
 
         TrainingRecommendation recommendation = coach.generateDailyRecommendation();
 
@@ -55,12 +62,33 @@ class TrainingCoachTest {
     }
 
     @Test
+    void appliesStoredScheduleExceptionForTodayWhenGeneratingRecommendation() {
+        JsonScheduleExceptionStore exceptionStore = newExceptionStore();
+        exceptionStore.save(ScheduleExceptionEntry.skip(LocalDate.of(2026, 12, 30)));
+        LatestRecommendationStore store = newStore();
+        MetricsProvider provider = date -> completeMetrics(date);
+        TrainingCoach coach = new TrainingCoach(
+                provider, new RecommendationEngine(), CLOCK, BERLIN, store);
+        coach.scheduleExceptionStore = exceptionStore;
+
+        TrainingRecommendation recommendation = coach.generateDailyRecommendation();
+
+        assertNull(recommendation.primarySession());
+        assertNotNull(recommendation.scheduleDeviation());
+        assertEquals(ScheduleExceptionOutcome.SKIP, recommendation.scheduleDeviation().outcome());
+        assertEquals(Sport.KETTLEBELL, recommendation.scheduleDeviation().sourceSport());
+        assertEquals(Optional.of(recommendation), newStore().loadLatest());
+    }
+
+    @Test
     void preventsPublicationAndKeepsStoredRecommendationWhenRequiredMetricsAreMissing() {
         LatestRecommendationStore store = newStore();
         TrainingRecommendation previous = previousRecommendation();
         store.save(previous);
         MetricsProvider provider = date -> TrainingMetrics.empty(date);
-        TrainingCoach coach = new TrainingCoach(provider, new RecommendationEngine(), CLOCK, BERLIN, store);
+        TrainingCoach coach = new TrainingCoach(
+                provider, new RecommendationEngine(), CLOCK, BERLIN, store);
+        coach.scheduleExceptionStore = newExceptionStore();
 
         MissingRequiredMetricsException exception = assertThrows(
                 MissingRequiredMetricsException.class, coach::generateDailyRecommendation);
@@ -77,7 +105,9 @@ class TrainingCoachTest {
         MetricsProvider provider = date -> {
             throw new McpClientException("Runalyze MCP tool 'get_sleep_summary' returned an error");
         };
-        TrainingCoach coach = new TrainingCoach(provider, new RecommendationEngine(), CLOCK, BERLIN, store);
+        TrainingCoach coach = new TrainingCoach(
+                provider, new RecommendationEngine(), CLOCK, BERLIN, store);
+        coach.scheduleExceptionStore = newExceptionStore();
 
         McpClientException exception = assertThrows(
                 McpClientException.class, coach::generateDailyRecommendation);
@@ -89,6 +119,10 @@ class TrainingCoachTest {
 
     private LatestRecommendationStore newStore() {
         return new LatestRecommendationStore(new CoachDataDirectory(tempDir));
+    }
+
+    private JsonScheduleExceptionStore newExceptionStore() {
+        return new JsonScheduleExceptionStore(new CoachDataDirectory(tempDir));
     }
 
     private TrainingRecommendation previousRecommendation() {
@@ -103,6 +137,7 @@ class TrainingCoachTest {
                 List.of(),
                 List.of(),
                 List.of(),
+                null,
                 null,
                 null,
                 List.of(),

@@ -1,8 +1,10 @@
 package dev.schaefer.runalyze.mcp.coach;
 
+import dev.schaefer.runalyze.mcp.domain.ScheduleExceptionEntry;
 import dev.schaefer.runalyze.mcp.domain.TrainingMetrics;
 import dev.schaefer.runalyze.mcp.domain.TrainingRecommendation;
 import dev.schaefer.runalyze.mcp.storage.RecommendationStore;
+import dev.schaefer.runalyze.mcp.storage.ScheduleExceptionStore;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
@@ -10,6 +12,7 @@ import org.jboss.logging.Logger;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -26,6 +29,9 @@ public class TrainingCoach {
     private final Clock clock;
     private final ZoneId zoneId;
     private final RecommendationStore recommendationStore;
+
+    @Inject
+    ScheduleExceptionStore scheduleExceptionStore;
 
     /**
      * Creates the coach with explicit collaborators.
@@ -59,7 +65,9 @@ public class TrainingCoach {
     public TrainingRecommendation generateDailyRecommendation() {
         LocalDate today = clock.instant().atZone(zoneId).toLocalDate();
         TrainingMetrics metrics = metricsProvider.loadMetrics(today);
-        TrainingRecommendation recommendation = recommendationGenerator.recommend(metrics);
+        List<ScheduleExceptionEntry> scheduleExceptions = scheduleExceptionStore.loadAll();
+        TrainingRecommendation recommendation =
+                recommendationGenerator.recommend(metrics, scheduleExceptions);
         recommendationStore.save(recommendation);
         LOG.infof("Daily recommendation for %s: readiness=%s, score=%d, restDay=%s, primarySession=%s",
                 recommendation.date(),

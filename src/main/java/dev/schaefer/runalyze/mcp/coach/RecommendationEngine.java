@@ -12,6 +12,9 @@ import dev.schaefer.runalyze.mcp.domain.ReadinessComponent;
 import dev.schaefer.runalyze.mcp.domain.ReadinessComponentType;
 import dev.schaefer.runalyze.mcp.domain.ReadinessLevel;
 import dev.schaefer.runalyze.mcp.domain.ReadinessSource;
+import dev.schaefer.runalyze.mcp.domain.ScheduleDeviation;
+import dev.schaefer.runalyze.mcp.domain.ScheduleExceptionEntry;
+import dev.schaefer.runalyze.mcp.domain.ScheduleExceptionOutcome;
 import dev.schaefer.runalyze.mcp.domain.SessionOmission;
 import dev.schaefer.runalyze.mcp.domain.SessionSuggestion;
 import dev.schaefer.runalyze.mcp.domain.SleepHistory;
@@ -33,7 +36,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 
 /**
  * Derives a daily, cross-sport training recommendation from the available metrics.
@@ -52,6 +54,7 @@ public class RecommendationEngine implements RecommendationGenerator {
     private final ReadinessConfig config;
     private final WeeklyRhythm weeklyRhythm;
     private final DoseAdjustmentConfig doseAdjustmentConfig;
+    private final ScheduleExceptionResolver scheduleExceptionResolver;
 
     /**
      * Creates an engine with the provisional default readiness settings and weekly rhythm.
@@ -94,6 +97,7 @@ public class RecommendationEngine implements RecommendationGenerator {
         this.config = config;
         this.weeklyRhythm = weeklyRhythm;
         this.doseAdjustmentConfig = doseAdjustmentConfig;
+        this.scheduleExceptionResolver = new ScheduleExceptionResolver(weeklyRhythm);
     }
 
     /**
@@ -104,7 +108,21 @@ public class RecommendationEngine implements RecommendationGenerator {
      */
     @Override
     public TrainingRecommendation recommend(TrainingMetrics metrics) {
+        return recommend(metrics, List.of());
+    }
+
+    /**
+     * Generates a recommendation taking stored date-specific schedule exceptions into account.
+     *
+     * @param metrics            metrics snapshot, must not be {@code null}
+     * @param scheduleExceptions stored schedule exceptions, must not be {@code null}
+     * @return daily training recommendation
+     */
+    @Override
+    public TrainingRecommendation recommend(
+            TrainingMetrics metrics, List<ScheduleExceptionEntry> scheduleExceptions) {
         Objects.requireNonNull(metrics, "metrics must not be null");
+        Objects.requireNonNull(scheduleExceptions, "scheduleExceptions must not be null");
         LocalDate date = Objects.requireNonNull(metrics.date(), "metrics.date must not be null");
 
         List<String> rationale = new ArrayList<>();
@@ -151,7 +169,7 @@ public class RecommendationEngine implements RecommendationGenerator {
         Double providedReadiness = metrics.runalyzeReadiness();
         if (providedReadiness != null && Double.isFinite(providedReadiness)) {
             return recommendFromRunalyze(
-                    metrics, providedReadiness, missingMetrics, trends, trendRationale);
+                    metrics, providedReadiness, missingMetrics, trends, trendRationale, scheduleExceptions);
         }
 
         double totalWeight = scoredComponents.stream()
@@ -185,7 +203,7 @@ public class RecommendationEngine implements RecommendationGenerator {
                                 component.assessment()))
                         .toList();
 
-        SessionPlan plan = planSession(date, readiness, rationale);
+        SessionPlan plan = planSession(date, readiness, rationale, scheduleExceptions);
 
         return new TrainingRecommendation(
                 date,
@@ -200,6 +218,7 @@ public class RecommendationEngine implements RecommendationGenerator {
                 missingMetrics,
                 plan.primarySession(),
                 plan.omittedSession(),
+                plan.scheduleDeviation(),
                 List.of(),
                 Instant.now());
     }
@@ -209,7 +228,8 @@ public class RecommendationEngine implements RecommendationGenerator {
             double providedReadiness,
             List<MetricGroup> missingMetrics,
             List<TrendAssessment> trends,
-            List<String> trendRationale) {
+            List<String> trendRationale,
+            List<ScheduleExceptionEntry> scheduleExceptions) {
         int score = (int) Math.round(clamp(providedReadiness, 0.0, 100.0));
         ReadinessLevel readiness = classify(false, score);
         List<String> rationale = new ArrayList<>();
@@ -219,7 +239,7 @@ public class RecommendationEngine implements RecommendationGenerator {
             rationale.add("Missing optional metric groups: " + missingLabels(missingMetrics) + ".");
         }
         rationale.addAll(trendRationale);
-        SessionPlan plan = planSession(metrics.date(), readiness, rationale);
+        SessionPlan plan = planSession(metrics.date(), readiness, rationale, scheduleExceptions);
         return new TrainingRecommendation(
                 metrics.date(),
                 readiness,
@@ -233,20 +253,39 @@ public class RecommendationEngine implements RecommendationGenerator {
                 missingMetrics,
                 plan.primarySession(),
                 plan.omittedSession(),
+                plan.scheduleDeviation(),
                 List.of(),
                 Instant.now());
     }
 
-    private SessionPlan planSession(LocalDate date, ReadinessLevel readiness, List<String> rationale) {
+    private SessionPlan planSession(
+            LocalDate date,
+            ReadinessLevel readiness,
+            List<String> rationale,
+            List<ScheduleExceptionEntry> scheduleExceptions) {
         DayOfWeek day = date.getDayOfWeek();
-        Optional<Sport> configuredSport = weeklyRhythm.sportFor(day);
-        if (configuredSport.isEmpty()) {
+        ScheduleExceptionResolver.Resolution resolution =
+                scheduleExceptionResolver.resolve(date, scheduleExceptions);
+        if (resolution.restDay()) {
             rationale.add("Weekly rhythm: rest day on " + day.name() + "; no training session scheduled.");
-            return new SessionPlan(true, null, null);
+            return new SessionPlan(true, null, null, null);
         }
-        Sport sport = configuredSport.get();
+        ScheduleDeviation deviation = resolution.deviation();
+        if (resolution.sport() == null) {
+            rationale.add("Weekly rhythm: " + deviation.sourceSport().name() + " on " + day.name() + ".");
+            rationale.add(deviation.explanation());
+            return new SessionPlan(false, null, null, deviation);
+        }
+        Sport sport = resolution.sport();
         SessionSuggestion baseline = DefaultBaseline.templateFor(sport);
-        rationale.add("Weekly rhythm: " + sport.name() + " on " + day.name() + ".");
+        if (deviation == null) {
+            rationale.add("Weekly rhythm: " + sport.name() + " on " + day.name() + ".");
+        } else {
+            if (deviation.outcome() == ScheduleExceptionOutcome.SUBSTITUTE) {
+                rationale.add("Weekly rhythm: " + deviation.sourceSport().name() + " on " + day.name() + ".");
+            }
+            rationale.add(deviation.explanation());
+        }
         rationale.add(DefaultBaseline.PROVISIONAL_NOTICE);
         if (readiness == ReadinessLevel.LOW
                 && doseAdjustmentConfig.lowReadinessAction() == LowReadinessAction.OMIT) {
@@ -254,13 +293,13 @@ public class RecommendationEngine implements RecommendationGenerator {
             omission.adjustmentReasons().stream()
                     .map(reason -> reason.explanation())
                     .forEach(rationale::add);
-            return new SessionPlan(false, null, omission);
+            return new SessionPlan(false, null, omission, deviation);
         }
         SessionSuggestion session = ReadinessDoseAdjuster.adjust(baseline, readiness);
         session.adjustmentReasons().stream()
                 .map(reason -> reason.explanation())
                 .forEach(rationale::add);
-        return new SessionPlan(false, session, null);
+        return new SessionPlan(false, session, null, deviation);
     }
 
     private void addTrendComponent(List<ScoredComponent> scoredComponents, TrendResult trend) {
@@ -645,9 +684,31 @@ public class RecommendationEngine implements RecommendationGenerator {
         if (plan.restDay()) {
             return "Rest day per weekly rhythm: no training session scheduled; focus on recovery.";
         }
+        ScheduleDeviation deviation = plan.scheduleDeviation();
         if (plan.omittedSession() != null) {
+            if (deviation != null) {
+                return "Schedule exception: today's " + plan.omittedSession().sport().name()
+                        + " session is omitted due to low readiness; prioritise recovery.";
+            }
             return "Low readiness: today's configured " + plan.omittedSession().sport().name()
                     + " session is omitted; prioritise recovery.";
+        }
+        if (plan.primarySession() == null && deviation != null) {
+            if (deviation.outcome() == ScheduleExceptionOutcome.MOVE) {
+                return "Schedule exception: today's " + deviation.sourceSport().name()
+                        + " session is moved to " + deviation.targetDate()
+                        + "; no catch-up session is planned.";
+            }
+            return "Schedule exception: today's " + deviation.sourceSport().name()
+                    + " session is skipped; no catch-up session is planned.";
+        }
+        if (deviation != null && deviation.outcome() == ScheduleExceptionOutcome.SUBSTITUTE) {
+            return "Schedule exception: today's " + deviation.sourceSport().name()
+                    + " session is substituted with " + deviation.effectiveSport().name() + ".";
+        }
+        if (deviation != null && deviation.outcome() == ScheduleExceptionOutcome.MOVE) {
+            return "Schedule exception: " + deviation.sourceSport().name()
+                    + " session moved from " + deviation.exceptionDate() + " is scheduled today.";
         }
         return switch (readiness) {
             case LOW -> "Low readiness: today's configured session is reduced and easy; prioritise recovery.";
@@ -676,6 +737,9 @@ public class RecommendationEngine implements RecommendationGenerator {
     }
 
     private record SessionPlan(
-            boolean restDay, SessionSuggestion primarySession, SessionOmission omittedSession) {
+            boolean restDay,
+            SessionSuggestion primarySession,
+            SessionOmission omittedSession,
+            ScheduleDeviation scheduleDeviation) {
     }
 }
