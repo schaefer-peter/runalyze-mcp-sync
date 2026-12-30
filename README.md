@@ -334,7 +334,10 @@ profile).
 ```bash
 cp .env.example .env
 # Edit .env: set RUNALYZE_MCP_URL, RUNALYZE_MCP_API_KEY and a long random COACH_API_TOKEN
-docker compose up -d --build
+# If the GHCR package is private, log in with a token that has read:packages:
+# echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-user> --password-stdin
+docker compose pull
+docker compose up -d
 
 # Follow logs
 docker compose logs -f runalyze-mcp-sync
@@ -346,11 +349,11 @@ curl http://localhost:8080/api/health
 docker compose down
 ```
 
-To deploy the published image instead of building locally, pull
-`ghcr.io/schaefer-peter/runalyze-mcp-sync:latest` (or a version tag) and point the Compose image at it.
-
 Notes:
 
+- `docker-compose.yml` uses the published image
+  `ghcr.io/schaefer-peter/runalyze-mcp-sync:latest` (or a pinned version tag). Run
+  `docker compose pull && docker compose up -d` to upgrade.
 - The multi-stage `Dockerfile` builds the Quarkus fast-jar with JDK 21 (including tests) and runs it
   on a JRE 21 image as non-root user `1001`.
 - The runtime image contains `curl`, used by the Compose health check against `/api/health`.

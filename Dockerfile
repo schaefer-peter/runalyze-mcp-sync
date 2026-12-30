@@ -14,6 +14,8 @@ RUN chmod +x gradlew \
 
 # Build the Quarkus fast-jar (unit and Quarkus tests included)
 COPY src ./src
+# Configuration consistency tests read these repository files
+COPY README.md docker-compose.yml .env.example ./
 RUN ./gradlew --no-daemon build
 
 # ---------- Runtime stage ----------
