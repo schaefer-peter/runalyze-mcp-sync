@@ -59,7 +59,9 @@ class CoachResourceTrendCoverageTest {
 
         @Override
         public Map<String, String> getConfigOverrides() {
-            return Map.of("coach.readiness.trend.min-valid-days", "6");
+            return Map.of(
+                    "coach.readiness.trend.min-valid-days", "6",
+                    "coach.locale", "en");
         }
     }
 }

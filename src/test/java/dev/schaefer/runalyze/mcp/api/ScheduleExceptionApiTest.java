@@ -8,6 +8,8 @@ import dev.schaefer.runalyze.mcp.storage.JsonScheduleExceptionStore;
 import dev.schaefer.runalyze.mcp.storage.LatestRecommendationStore;
 import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
+import io.quarkus.test.junit.QuarkusTestProfile;
+import io.quarkus.test.junit.TestProfile;
 import io.restassured.http.ContentType;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.AfterEach;
@@ -35,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @QuarkusTest
 @QuarkusTestResource(FakeRunalyzeMcpServer.class)
+@TestProfile(ScheduleExceptionApiTest.EnglishProfile.class)
 class ScheduleExceptionApiTest {
 
     private static final String TOKEN = "test-coach-token";
@@ -419,6 +422,14 @@ class ScheduleExceptionApiTest {
                 .statusCode(200)
                 .body("$", hasSize(1))
                 .body("[0].date", equalTo(TODAY));
+    }
+
+    public static class EnglishProfile implements QuarkusTestProfile {
+
+        @Override
+        public Map<String, String> getConfigOverrides() {
+            return Map.of("coach.locale", "en");
+        }
     }
 
     private void deleteDataFiles() throws IOException {

@@ -1,5 +1,6 @@
 package dev.schaefer.runalyze.mcp.coach;
 
+import dev.schaefer.runalyze.mcp.config.CoachLanguage;
 import dev.schaefer.runalyze.mcp.config.ReadinessConfig;
 import dev.schaefer.runalyze.mcp.domain.ActivitySummary;
 import dev.schaefer.runalyze.mcp.domain.HrvHistory;
@@ -33,7 +34,8 @@ class RecommendationEngineTest {
 
     private static final LocalDate DAY = LocalDate.of(2026, 12, 29);
 
-    private final RecommendationEngine engine = new RecommendationEngine();
+    private final RecommendationEngine engine =
+            new RecommendationEngine(ReadinessConfig.defaults(), CoachLanguage.ENGLISH);
 
     @Test
     void recommendsRecoveryWhenReadinessIsLow() {
@@ -91,7 +93,7 @@ class RecommendationEngineTest {
 
     @Test
     void fallsBackToConservativePlanWhenNoMetricsAreAvailable() {
-        RecommendationEngine withoutRequiredGroups = new RecommendationEngine(config(
+        RecommendationEngine withoutRequiredGroups = englishEngine(config(
                 0.30, 0.35, 0.35, 0.10, 0.10, 80, 55, 10.0, 90, 100.0, 4, List.of()));
 
         TrainingRecommendation recommendation = withoutRequiredGroups.recommend(TrainingMetrics.empty(DAY));
@@ -131,7 +133,7 @@ class RecommendationEngineTest {
 
     @Test
     void usesConfiguredRequiredMetricGroups() {
-        RecommendationEngine sleepOnlyRequired = new RecommendationEngine(config(
+        RecommendationEngine sleepOnlyRequired = englishEngine(config(
                 0.30, 0.35, 0.35, 0.10, 0.10, 80, 55, 10.0, 90, 100.0, 4,
                 List.of(MetricGroup.SLEEP)));
         TrainingMetrics sleepOnly = new TrainingMetrics(
@@ -147,7 +149,7 @@ class RecommendationEngineTest {
         assertEquals(List.of(MetricGroup.HRV, MetricGroup.TRAINING_LOAD, MetricGroup.ACTIVITIES),
                 recommendation.missingMetrics());
 
-        RecommendationEngine activitiesRequired = new RecommendationEngine(config(
+        RecommendationEngine activitiesRequired = englishEngine(config(
                 0.30, 0.35, 0.35, 0.10, 0.10, 80, 55, 10.0, 90, 100.0, 4,
                 List.of(MetricGroup.ACTIVITIES)));
         MissingRequiredMetricsException exception = assertThrows(
@@ -238,7 +240,7 @@ class RecommendationEngineTest {
 
     @Test
     void requiresConfiguredMinimumValidTrendDaysAndReportsInsufficientCoverage() {
-        RecommendationEngine configured = new RecommendationEngine(config(
+        RecommendationEngine configured = englishEngine(config(
                 0.30, 0.35, 0.35, 0.10, 0.10, 80, 55, 10.0, 90, 100.0, 4,
                 List.of(MetricGroup.SLEEP, MetricGroup.HRV)));
         TrainingMetrics metrics = metricsWithTrends(
@@ -272,7 +274,7 @@ class RecommendationEngineTest {
         assertTrue(recommendation.rationale().stream()
                 .anyMatch(reason -> reason.contains("HRV trend unavailable")));
 
-        RecommendationEngine fourRequired = new RecommendationEngine(config(
+        RecommendationEngine fourRequired = englishEngine(config(
                 0.30, 0.35, 0.35, 0.10, 0.10, 80, 55, 10.0, 90, 100.0, 4,
                 List.of(MetricGroup.SLEEP, MetricGroup.HRV)));
         TrainingMetrics fourNights = metricsWithTrends(
@@ -299,7 +301,7 @@ class RecommendationEngineTest {
         nights.add(new SleepMetrics(DAY.minusDays(4), 8.0, 90.0));
         nights.add(new SleepMetrics(DAY, 8.0, 90.0));
 
-        RecommendationEngine sleepTrendOnly = new RecommendationEngine(config(
+        RecommendationEngine sleepTrendOnly = englishEngine(config(
                 0.0, 0.0, 0.0, 1.0, 0.0, 80, 55, 10.0, 90, 100.0, 4,
                 List.of(MetricGroup.SLEEP, MetricGroup.HRV)));
         TrainingMetrics metrics = metricsWithTrends(
@@ -319,7 +321,7 @@ class RecommendationEngineTest {
 
     @Test
     void appliesConfiguredTrendWeights() {
-        RecommendationEngine configured = new RecommendationEngine(config(
+        RecommendationEngine configured = englishEngine(config(
                 0.0, 0.0, 0.0, 0.75, 0.25, 80, 55, 10.0, 90, 100.0, 4,
                 List.of(MetricGroup.SLEEP, MetricGroup.HRV)));
         TrainingMetrics metrics = metricsWithTrends(
@@ -411,7 +413,7 @@ class RecommendationEngineTest {
 
     @Test
     void appliesConfiguredThresholdsToRunalyzeReadiness() {
-        RecommendationEngine configured = new RecommendationEngine(config(
+        RecommendationEngine configured = englishEngine(config(
                 0.30, 0.35, 0.35, 0.10, 0.10, 90, 85, 10.0, 90, 100.0, 4,
                 List.of(MetricGroup.SLEEP, MetricGroup.HRV)));
         TrainingMetrics metrics = new TrainingMetrics(
@@ -430,7 +432,7 @@ class RecommendationEngineTest {
 
     @Test
     void appliesConfiguredComponentWeights() {
-        RecommendationEngine configured = new RecommendationEngine(config(
+        RecommendationEngine configured = englishEngine(config(
                 1.0, 0.0, 0.0, 0.0, 0.0, 80, 55, 10.0, 90, 100.0, 4,
                 List.of(MetricGroup.SLEEP, MetricGroup.HRV)));
 
@@ -445,7 +447,7 @@ class RecommendationEngineTest {
 
     @Test
     void appliesConfiguredReadinessThresholds() {
-        RecommendationEngine configured = new RecommendationEngine(config(
+        RecommendationEngine configured = englishEngine(config(
                 0.30, 0.35, 0.35, 0.10, 0.10, 99, 98, 10.0, 90, 100.0, 4,
                 List.of(MetricGroup.SLEEP, MetricGroup.HRV)));
 
@@ -457,7 +459,7 @@ class RecommendationEngineTest {
 
     @Test
     void appliesConfiguredHardSessionThresholdsAndPenalty() {
-        RecommendationEngine configured = new RecommendationEngine(config(
+        RecommendationEngine configured = englishEngine(config(
                 0.30, 0.35, 0.35, 0.10, 0.10, 80, 55, 25.0, 60, 80.0, 4,
                 List.of(MetricGroup.SLEEP, MetricGroup.HRV)));
 
@@ -482,6 +484,10 @@ class RecommendationEngineTest {
         assertEquals(baseline.readinessScore() - 10, penalized.readinessScore());
         assertTrue(penalized.rationale().stream()
                 .anyMatch(reason -> reason.contains("High training stimulus")));
+    }
+
+    private static RecommendationEngine englishEngine(ReadinessConfig config) {
+        return new RecommendationEngine(config, CoachLanguage.ENGLISH);
     }
 
     private ReadinessComponent component(

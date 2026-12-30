@@ -6,6 +6,7 @@ import dev.schaefer.runalyze.mcp.domain.ScheduleExceptionEntry;
 import dev.schaefer.runalyze.mcp.domain.ScheduleExceptionOutcome;
 import dev.schaefer.runalyze.mcp.domain.Sport;
 
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;
@@ -17,13 +18,16 @@ import java.util.Optional;
  *
  * <p>The weekly rhythm remains the source for every unaffected date. Exceptions only
  * deviate the specific affected dates and never cascade or schedule catch-up sessions.
+ * Deviation explanations are resolved from the message bundles.
  */
 final class ScheduleExceptionResolver {
 
     private final WeeklyRhythm weeklyRhythm;
+    private final CoachMessages messages;
 
-    ScheduleExceptionResolver(WeeklyRhythm weeklyRhythm) {
+    ScheduleExceptionResolver(WeeklyRhythm weeklyRhythm, CoachMessages messages) {
         this.weeklyRhythm = Objects.requireNonNull(weeklyRhythm, "weeklyRhythm must not be null");
+        this.messages = Objects.requireNonNull(messages, "messages must not be null");
     }
 
     Resolution resolve(LocalDate date, List<ScheduleExceptionEntry> exceptions) {
@@ -72,27 +76,35 @@ final class ScheduleExceptionResolver {
                     null,
                     sourceSport,
                     null,
-                    String.format("Schedule exception: skipped the %s session scheduled for %s (%s); "
-                                    + "no catch-up session is planned.",
-                            sourceSport, date, date.getDayOfWeek())));
+                    messages.format(
+                            "deviation.skip",
+                            sportLabel(sourceSport),
+                            date,
+                            dayLabel(date.getDayOfWeek()))));
             case MOVE -> new Resolution(false, null, new ScheduleDeviation(
                     ScheduleExceptionOutcome.MOVE,
                     date,
                     exception.targetDate(),
                     sourceSport,
                     null,
-                    String.format("Schedule exception: moved the %s session from %s (%s) to %s; "
-                                    + "no catch-up session is planned.",
-                            sourceSport, date, date.getDayOfWeek(), exception.targetDate())));
+                    messages.format(
+                            "deviation.moveSource",
+                            sportLabel(sourceSport),
+                            date,
+                            dayLabel(date.getDayOfWeek()),
+                            exception.targetDate())));
             case SUBSTITUTE -> new Resolution(false, exception.sport(), new ScheduleDeviation(
                     ScheduleExceptionOutcome.SUBSTITUTE,
                     date,
                     null,
                     sourceSport,
                     exception.sport(),
-                    String.format("Schedule exception: substituted %s for the configured %s session "
-                                    + "on %s (%s); the weekly rhythm is unchanged.",
-                            exception.sport(), sourceSport, date, date.getDayOfWeek())));
+                    messages.format(
+                            "deviation.substitute",
+                            sportLabel(exception.sport()),
+                            sportLabel(sourceSport),
+                            date,
+                            dayLabel(date.getDayOfWeek()))));
         };
     }
 
@@ -103,11 +115,17 @@ final class ScheduleExceptionResolver {
         }
         Sport movedSport = sourceSport.get();
         String targetNote = weeklyRhythm.sportFor(date.getDayOfWeek())
-                .map(displaced -> "supersedes the configured " + displaced + " session")
-                .orElse("lands on an otherwise configured rest day");
-        String explanation = String.format(
-                "Schedule exception: %s session moved from %s (%s) to %s (%s); %s.",
-                movedSport, move.date(), move.date().getDayOfWeek(), date, date.getDayOfWeek(), targetNote);
+                .map(displaced -> messages.format(
+                        "deviation.targetNote.supersedes", sportLabel(displaced)))
+                .orElse(messages.text("deviation.targetNote.restDay"));
+        String explanation = messages.format(
+                "deviation.moveTarget",
+                sportLabel(movedSport),
+                move.date(),
+                dayLabel(move.date().getDayOfWeek()),
+                date,
+                dayLabel(date.getDayOfWeek()),
+                targetNote);
         return new Resolution(false, movedSport, new ScheduleDeviation(
                 ScheduleExceptionOutcome.MOVE,
                 move.date(),
@@ -115,6 +133,14 @@ final class ScheduleExceptionResolver {
                 movedSport,
                 movedSport,
                 explanation));
+    }
+
+    private String sportLabel(Sport sport) {
+        return messages.text("sport." + sport.name());
+    }
+
+    private String dayLabel(DayOfWeek day) {
+        return messages.text("day." + day.name());
     }
 
     /**

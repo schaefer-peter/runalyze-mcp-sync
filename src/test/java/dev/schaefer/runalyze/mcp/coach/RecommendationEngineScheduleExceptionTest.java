@@ -1,5 +1,6 @@
 package dev.schaefer.runalyze.mcp.coach;
 
+import dev.schaefer.runalyze.mcp.config.CoachLanguage;
 import dev.schaefer.runalyze.mcp.config.DoseAdjustmentConfig;
 import dev.schaefer.runalyze.mcp.config.LowReadinessAction;
 import dev.schaefer.runalyze.mcp.config.ReadinessConfig;
@@ -159,7 +160,8 @@ class RecommendationEngineScheduleExceptionTest {
         WeeklyRhythm rhythm = WeeklyRhythm.parse(Map.of(
                 DayOfWeek.TUESDAY, "running",
                 DayOfWeek.FRIDAY, "rest"));
-        RecommendationEngine engine = new RecommendationEngine(ReadinessConfig.defaults(), rhythm);
+        RecommendationEngine engine = new RecommendationEngine(
+                ReadinessConfig.defaults(), rhythm, CoachLanguage.ENGLISH);
         LocalDate friday = LocalDate.of(2027, 1, 1);
         List<ScheduleExceptionEntry> exceptions = List.of(ScheduleExceptionEntry.move(TUESDAY, friday));
 
@@ -175,7 +177,7 @@ class RecommendationEngineScheduleExceptionTest {
     void readinessAdjustmentAppliesToSubstitutedSportAfterExceptionResolution() {
         WeeklyRhythm rhythm = WeeklyRhythm.defaults();
         RecommendationEngine reduceEngine = new RecommendationEngine(
-                ReadinessConfig.defaults(), rhythm, DoseAdjustmentConfig.defaults());
+                ReadinessConfig.defaults(), rhythm, DoseAdjustmentConfig.defaults(), CoachLanguage.ENGLISH);
         List<ScheduleExceptionEntry> exceptions = List.of(ScheduleExceptionEntry.substitute(TUESDAY, Sport.YOGA));
 
         TrainingRecommendation reduced = reduceEngine.recommend(lowMetrics(TUESDAY), exceptions);
@@ -194,7 +196,8 @@ class RecommendationEngineScheduleExceptionTest {
                 .anyMatch(reason -> reason.explanation().contains("YOGA")));
 
         RecommendationEngine omitEngine = new RecommendationEngine(
-                ReadinessConfig.defaults(), rhythm, new DoseAdjustmentConfig(LowReadinessAction.OMIT));
+                ReadinessConfig.defaults(), rhythm,
+                new DoseAdjustmentConfig(LowReadinessAction.OMIT), CoachLanguage.ENGLISH);
         TrainingRecommendation omitted = omitEngine.recommend(lowMetrics(TUESDAY), exceptions);
 
         assertNull(omitted.primarySession());
@@ -213,7 +216,7 @@ class RecommendationEngineScheduleExceptionTest {
         RecommendationEngine omitEngine = new RecommendationEngine(
                 ReadinessConfig.defaults(),
                 WeeklyRhythm.defaults(),
-                new DoseAdjustmentConfig(LowReadinessAction.OMIT));
+                new DoseAdjustmentConfig(LowReadinessAction.OMIT), CoachLanguage.ENGLISH);
         List<ScheduleExceptionEntry> exceptions = List.of(ScheduleExceptionEntry.move(TUESDAY, WEDNESDAY));
 
         TrainingRecommendation target = omitEngine.recommend(lowMetrics(WEDNESDAY), exceptions);
@@ -251,7 +254,7 @@ class RecommendationEngineScheduleExceptionTest {
                         DayOfWeek.THURSDAY, "running",
                         DayOfWeek.FRIDAY, "kettlebell",
                         DayOfWeek.SATURDAY, "running",
-                        DayOfWeek.SUNDAY, "running")));
+                        DayOfWeek.SUNDAY, "running")), CoachLanguage.ENGLISH);
     }
 
     private TrainingMetrics highMetrics(LocalDate date) {

@@ -66,7 +66,8 @@ class WeeklyRhythmConfigBindingTest {
             return Map.of(
                     "coach.weekly-rhythm.tuesday", "kettlebell",
                     "coach.weekly-rhythm.friday", "rest",
-                    "coach.weekly-rhythm.saturday", "yoga");
+                    "coach.weekly-rhythm.saturday", "yoga",
+                    "coach.locale", "en");
         }
     }
 }

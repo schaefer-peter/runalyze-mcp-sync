@@ -48,12 +48,12 @@ class DoseAdjustmentApiTest {
                 .body("primarySession.dose.workoutType", equalTo("RECOVERY"))
                 .body("primarySession.adjustmentReasons", hasSize(1))
                 .body("primarySession.adjustmentReasons[0].code", equalTo("LOW_READINESS_REDUCED_DOSE"))
-                .body("primarySession.adjustmentReasons[0].explanation", containsString("Low readiness"))
+                .body("primarySession.adjustmentReasons[0].explanation", containsString("Geringe Bereitschaft"))
                 .body("primarySession.adjustmentReasons[0].explanation", containsString("45"))
                 .body("primarySession.adjustmentReasons[0].explanation", containsString("25"))
                 .body("omittedSession", nullValue())
                 .body("optionalSessions", empty())
-                .body("rationale", hasItem(containsString("Low readiness: reduced RUNNING dose")));
+                .body("rationale", hasItem(containsString("Geringe Bereitschaft: Laufen-Dosis")));
     }
 
     public static class LowReadinessProfile implements QuarkusTestProfile {

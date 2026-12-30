@@ -1,5 +1,6 @@
 package dev.schaefer.runalyze.mcp.coach;
 
+import dev.schaefer.runalyze.mcp.config.CoachLanguage;
 import dev.schaefer.runalyze.mcp.config.ReadinessConfig;
 import dev.schaefer.runalyze.mcp.config.WeeklyRhythm;
 import dev.schaefer.runalyze.mcp.domain.ActivitySummary;
@@ -47,7 +48,7 @@ class RecommendationEngineRhythmTest {
         configured.put(DayOfWeek.SATURDAY, "kettlebell");
         configured.put(DayOfWeek.SUNDAY, "bodyweight");
         RecommendationEngine engine = new RecommendationEngine(
-                ReadinessConfig.defaults(), WeeklyRhythm.parse(configured));
+                ReadinessConfig.defaults(), WeeklyRhythm.parse(configured), CoachLanguage.ENGLISH);
 
         for (DayOfWeek day : DayOfWeek.values()) {
             LocalDate date = weekDate(day);
@@ -76,7 +77,7 @@ class RecommendationEngineRhythmTest {
                         DayOfWeek.MONDAY, "running",
                         DayOfWeek.TUESDAY, "kettlebell",
                         DayOfWeek.WEDNESDAY, "bodyweight",
-                        DayOfWeek.THURSDAY, "yoga")));
+                        DayOfWeek.THURSDAY, "yoga")), CoachLanguage.ENGLISH);
 
         SessionSuggestion running = engine.recommend(highMetrics(weekDate(DayOfWeek.MONDAY))).primarySession();
         assertEquals(Sport.RUNNING, running.sport());
@@ -116,7 +117,7 @@ class RecommendationEngineRhythmTest {
     void producesRestDayRecommendationWithReadinessAndRationale() {
         RecommendationEngine engine = new RecommendationEngine(
                 ReadinessConfig.defaults(),
-                WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "rest")));
+                WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "rest")), CoachLanguage.ENGLISH);
         LocalDate tuesday = weekDate(DayOfWeek.TUESDAY);
 
         TrainingRecommendation recommendation = engine.recommend(highMetrics(tuesday));
@@ -138,7 +139,7 @@ class RecommendationEngineRhythmTest {
     void restDayStaysDistinctFromMissingData() {
         RecommendationEngine engineWithRequiredData = new RecommendationEngine(
                 configWithoutRequiredMetrics(),
-                WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "rest")));
+                WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "rest")), CoachLanguage.ENGLISH);
         LocalDate tuesday = weekDate(DayOfWeek.TUESDAY);
 
         TrainingRecommendation withoutAnyMetrics = engineWithRequiredData.recommend(
@@ -159,7 +160,7 @@ class RecommendationEngineRhythmTest {
     void marksBuiltInBaselineTemplatesAsProvisionalInRationale() {
         RecommendationEngine engine = new RecommendationEngine(
                 ReadinessConfig.defaults(),
-                WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "running")));
+                WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "running")), CoachLanguage.ENGLISH);
 
         TrainingRecommendation recommendation = engine.recommend(highMetrics(weekDate(DayOfWeek.TUESDAY)));
 
@@ -174,7 +175,7 @@ class RecommendationEngineRhythmTest {
     void structuredSessionDataSurvivesJsonSerializationRoundTrip() {
         RecommendationEngine engine = new RecommendationEngine(
                 ReadinessConfig.defaults(),
-                WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "kettlebell")));
+                WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "kettlebell")), CoachLanguage.ENGLISH);
         TrainingRecommendation recommendation = engine.recommend(highMetrics(weekDate(DayOfWeek.TUESDAY)));
         JsonMapper mapper = new JsonMapper();
 
