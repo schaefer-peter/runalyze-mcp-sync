@@ -66,6 +66,32 @@ public record TrainingRecommendation(
     }
 
     /**
+     * Returns a copy of this recommendation with a new generation timestamp.
+     *
+     * @param generatedAt generation timestamp, must not be {@code null}
+     * @return recommendation preserving all fields including active health issues
+     */
+    public TrainingRecommendation withGeneratedAt(Instant generatedAt) {
+        return new TrainingRecommendation(
+                date,
+                readiness,
+                readinessScore,
+                readinessSource,
+                restDay,
+                summary,
+                rationale,
+                components,
+                trends,
+                missingMetrics,
+                primarySession,
+                omittedSession,
+                scheduleDeviation,
+                optionalSessions,
+                generatedAt,
+                activeHealthIssues);
+    }
+
+    /**
      * Creates a recommendation without active health issues.
      */
     public TrainingRecommendation(

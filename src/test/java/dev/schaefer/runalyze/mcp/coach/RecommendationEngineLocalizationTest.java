@@ -7,6 +7,7 @@ import dev.schaefer.runalyze.mcp.config.ReadinessConfig;
 import dev.schaefer.runalyze.mcp.config.WeeklyRhythm;
 import dev.schaefer.runalyze.mcp.domain.ActivitySummary;
 import dev.schaefer.runalyze.mcp.domain.AdjustmentReasonCode;
+import dev.schaefer.runalyze.mcp.domain.HealthIssue;
 import dev.schaefer.runalyze.mcp.domain.HrvMetrics;
 import dev.schaefer.runalyze.mcp.domain.Intensity;
 import dev.schaefer.runalyze.mcp.domain.ReadinessLevel;
@@ -85,6 +86,45 @@ class RecommendationEngineLocalizationTest {
         assertTrue(englishRecommendation.summary().startsWith("Rest day"));
         assertTrue(englishRecommendation.rationale()
                 .contains("Weekly rhythm: rest day on TUESDAY; no training session scheduled."));
+    }
+
+    @Test
+    void healthRestDayTextsAreLocalizedInBothLanguages() {
+        TrainingMetrics base = moderateMetrics(TUESDAY);
+        List<HealthIssue> healthIssues = List.of(new HealthIssue(
+                42L,
+                "illness",
+                "Krankheit",
+                "Erkältung",
+                null,
+                null,
+                LocalDate.of(2026, 12, 20),
+                null,
+                true));
+        TrainingMetrics metrics = new TrainingMetrics(
+                base.date(),
+                base.sleep(),
+                base.hrv(),
+                base.load(),
+                base.recentActivities(),
+                base.runalyzeReadiness(),
+                base.sleepHistory(),
+                base.hrvHistory(),
+                healthIssues);
+        RecommendationEngine german = TestEngines.engine(ReadinessConfig.defaults(), CoachLanguage.GERMAN);
+        RecommendationEngine english = TestEngines.engine(ReadinessConfig.defaults(), CoachLanguage.ENGLISH);
+
+        TrainingRecommendation germanRecommendation = german.recommend(metrics);
+        TrainingRecommendation englishRecommendation = english.recommend(metrics);
+
+        assertTrue(germanRecommendation.summary().startsWith("Aktive Krankheit oder Verletzung"));
+        assertTrue(germanRecommendation.rationale().contains(
+                "Aktive Krankheit oder Verletzung: heute kein Training."));
+        assertTrue(germanRecommendation.rationale().contains("Krankheit: Erkältung (seit 2026-12-20)."));
+        assertTrue(englishRecommendation.summary().startsWith("Active health issue"));
+        assertTrue(englishRecommendation.rationale().contains("Active health issue: no training today."));
+        assertTrue(englishRecommendation.rationale().contains(
+                "Krankheit: Erkältung (since 2026-12-20)."));
     }
 
     @Test

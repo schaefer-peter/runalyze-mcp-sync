@@ -56,6 +56,7 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
     public static final String TOOL_GET_HEALTH_DISEASES = "get_health_diseases";
 
     private static final int ACTIVITY_LIMIT = 50;
+    private static final int HEALTH_ISSUE_LIMIT = 200;
     private static final int ELAPSED_HOURS = 24;
     private static final String ITEMS_FIELD = "items";
     private static final String DATE_FIELD = "date";
@@ -90,7 +91,8 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
         // The default five-year lookback window ensures long-running entries are included;
         // filtering to entries overlapping the reference date happens locally.
         JsonNode healthDiseasesRoot = callTool(
-                TOOL_GET_HEALTH_DISEASES, Map.of("end_date", date.toString()));
+                TOOL_GET_HEALTH_DISEASES,
+                Map.of("end_date", date.toString(), "limit", HEALTH_ISSUE_LIMIT));
 
         SleepMetrics sleep = mapSleep(sleepRoot, date);
         HrvMetrics hrv = mapHrv(hrvRoot, calculationsRoot, date);
@@ -341,6 +343,11 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
         List<HealthIssue> active = new ArrayList<>();
         for (JsonNode item : items) {
             requireObject(item, TOOL_GET_HEALTH_DISEASES);
+            LocalDate startDate = requiredDate(item, "start_date", TOOL_GET_HEALTH_DISEASES);
+            LocalDate endDate = optionalDate(item, "end_date", TOOL_GET_HEALTH_DISEASES);
+            if (!HealthIssue.overlaps(startDate, endDate, targetDate)) {
+                continue;
+            }
             HealthIssue issue = new HealthIssue(
                     optionalLong(item, "id", TOOL_GET_HEALTH_DISEASES),
                     requiredString(item, "type", TOOL_GET_HEALTH_DISEASES),
@@ -348,12 +355,10 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
                     requiredString(item, "title", TOOL_GET_HEALTH_DISEASES),
                     optionalString(item, "body_party", TOOL_GET_HEALTH_DISEASES),
                     optionalString(item, "disease_label", TOOL_GET_HEALTH_DISEASES),
-                    requiredDate(item, "start_date", TOOL_GET_HEALTH_DISEASES),
-                    optionalDate(item, "end_date", TOOL_GET_HEALTH_DISEASES),
+                    startDate,
+                    endDate,
                     optionalBoolean(item, "is_current", TOOL_GET_HEALTH_DISEASES));
-            if (issue.activeOn(targetDate)) {
-                active.add(issue);
-            }
+            active.add(issue);
         }
         return List.copyOf(active);
     }

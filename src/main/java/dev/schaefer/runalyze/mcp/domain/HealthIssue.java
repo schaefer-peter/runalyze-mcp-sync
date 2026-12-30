@@ -32,10 +32,25 @@ public record HealthIssue(
     /**
      * Returns whether this entry overlaps the given date.
      *
+     * <p>Dates are authoritative: an entry with an open-ended date range counts as active even
+     * when {@code current} is {@code false}.
+     *
      * @param date reference date
      * @return {@code true} when the entry is active on the date
      */
     public boolean activeOn(LocalDate date) {
+        return overlaps(startDate, endDate, date);
+    }
+
+    /**
+     * Returns whether a date range overlaps the given date.
+     *
+     * @param startDate inclusive start date, may be {@code null}
+     * @param endDate   inclusive end date, {@code null} for open-ended entries
+     * @param date      reference date
+     * @return {@code true} when the range is active on the date
+     */
+    public static boolean overlaps(LocalDate startDate, LocalDate endDate, LocalDate date) {
         if (date == null || startDate == null) {
             return false;
         }

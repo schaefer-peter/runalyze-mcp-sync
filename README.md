@@ -97,6 +97,8 @@ running, kettlebell, bodyweight and yoga.
 - A recommendation contains at most one primary session; optional sessions are modelled but never
   emitted automatically in v1.
 - The weekly rhythm is a hard constraint: the coach never silently replaces the configured sport.
+- Recommendations may contain health information (`activeHealthIssues`, health rest-day rationale);
+  all `/api/coach/**` endpoints require the configured bearer token.
 - Date-specific schedule exceptions support `SKIP`, `MOVE` and `SUBSTITUTE` without automatic
   catch-up or cascade rescheduling. A `MOVE` target must be a configured rest day; moving onto a
   configured training weekday is rejected as a contradictory schedule exception (HTTP 409).

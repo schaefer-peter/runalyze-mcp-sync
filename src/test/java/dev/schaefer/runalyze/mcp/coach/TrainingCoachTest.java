@@ -1,6 +1,7 @@
 package dev.schaefer.runalyze.mcp.coach;
 
 import dev.schaefer.runalyze.mcp.config.CoachDataDirectory;
+import dev.schaefer.runalyze.mcp.domain.HealthIssue;
 import dev.schaefer.runalyze.mcp.domain.HrvMetrics;
 import dev.schaefer.runalyze.mcp.domain.MetricGroup;
 import dev.schaefer.runalyze.mcp.domain.ReadinessLevel;
@@ -58,6 +59,40 @@ class TrainingCoachTest {
         assertEquals(ReadinessLevel.HIGH, recommendation.readiness());
         assertEquals(Optional.of(recommendation), coach.latestRecommendation());
         assertEquals(Optional.of(recommendation), newStore().loadLatest());
+    }
+
+    @Test
+    void preservesActiveHealthIssuesWhenStampingGeneratedAt() {
+        List<HealthIssue> healthIssues = List.of(new HealthIssue(
+                42L,
+                "illness",
+                "Krankheit",
+                "Erkältung",
+                null,
+                null,
+                LocalDate.of(2026, 12, 20),
+                null,
+                true));
+        MetricsProvider provider = date -> new TrainingMetrics(
+                date,
+                new SleepMetrics(date, 8.0, 90.0),
+                new HrvMetrics(date, 70.0, 60.0),
+                null,
+                List.of(),
+                null,
+                null,
+                null,
+                healthIssues);
+        LatestRecommendationStore store = newStore();
+        TrainingCoach coach = new TrainingCoach(
+                provider, TestEngines.engine(), CLOCK, BERLIN, store, newExceptionStore());
+
+        TrainingRecommendation recommendation = coach.generateDailyRecommendation();
+
+        assertEquals(healthIssues, recommendation.activeHealthIssues());
+        assertTrue(recommendation.restDay());
+        assertEquals(CLOCK.instant(), recommendation.generatedAt());
+        assertEquals(healthIssues, newStore().loadLatest().orElseThrow().activeHealthIssues());
     }
 
     @Test

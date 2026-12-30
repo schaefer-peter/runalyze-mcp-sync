@@ -183,6 +183,37 @@ class RecommendationEngineTest {
     }
 
     @Test
+    void listsClosedHealthIssuePeriodInRationale() {
+        TrainingMetrics metrics = new TrainingMetrics(
+                DAY,
+                new SleepMetrics(DAY, 8.0, 90.0),
+                new HrvMetrics(DAY, 70.0, 60.0),
+                new TrainingLoadMetrics(DAY, 85.0, 77.0, 8.0, 0.95),
+                List.of(),
+                null,
+                null,
+                null,
+                List.of(new HealthIssue(
+                        41L,
+                        "injury",
+                        "Verletzung",
+                        "Fußverletzung",
+                        "Fuß",
+                        null,
+                        LocalDate.of(2026, 12, 25),
+                        LocalDate.of(2026, 12, 31),
+                        true)));
+
+        TrainingRecommendation recommendation = engine.recommend(metrics);
+
+        assertTrue(recommendation.restDay());
+        assertTrue(recommendation.rationale().stream()
+                .anyMatch(line -> line.contains("Verletzung")
+                        && line.contains("Fußverletzung")
+                        && line.contains("2026-12-25 to 2026-12-31")));
+    }
+
+    @Test
     void fallsBackToConservativePlanWhenNoMetricsAreAvailable() {
         RecommendationEngine withoutRequiredGroups = englishEngine(config(
                 0.30, 0.35, 0.35, 0.10, 0.10, 80, 55, 10.0, 90, 100.0, 4, List.of()));

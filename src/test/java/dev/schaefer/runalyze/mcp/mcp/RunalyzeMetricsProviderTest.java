@@ -89,7 +89,7 @@ class RunalyzeMetricsProviderTest {
         assertEquals(
                 Map.of("start_date", "2026-12-28", "end_date", "2026-12-29", "limit", 50),
                 client.argumentsFor("get_activities"));
-        assertEquals(Map.of("end_date", "2026-12-29"),
+        assertEquals(Map.of("end_date", "2026-12-29", "limit", 200),
                 client.argumentsFor("get_health_diseases"));
         assertEquals(List.of(new HealthIssue(
                 42L,
@@ -115,12 +115,32 @@ class RunalyzeMetricsProviderTest {
                         + healthItem(1, "2026-12-20", null, true, "Aktive Krankheit") + ","
                         + healthItem(2, "2026-12-29", "2026-12-29", true, "Heute") + ","
                         + healthItem(3, "2026-12-01", "2026-12-28", false, "Vorbei") + ","
-                        + healthItem(4, "2026-12-30", null, false, "Zukunft") + "]}"));
+                        + healthItem(4, "2026-12-30", null, false, "Zukunft") + ","
+                        + healthItem(5, "2026-12-19", null, false, "Offen trotz is_current=false") + "]}"));
         RunalyzeMetricsProvider provider = new RunalyzeMetricsProvider(client, FIXED_CLOCK, BERLIN);
 
         TrainingMetrics metrics = provider.loadMetrics(DAY);
 
-        assertEquals(List.of(1L, 2L),
+        assertEquals(List.of(1L, 2L, 5L),
+                metrics.activeHealthIssues().stream().map(HealthIssue::id).toList());
+    }
+
+    @Test
+    void ignoresMalformedHistoricalHealthEntriesOutsideTheTargetDate() {
+        CapturingClient client = new CapturingClient(Map.of(
+                "get_sleep_summary", "{\"items\":[]}",
+                "get_hrv_trend", "{\"items\":[]}",
+                "get_calculations", "{}",
+                "get_activities", "{\"items\":[]}",
+                "get_health_diseases", "{\"items\":["
+                        + "{\"start_date\":\"2026-12-01\",\"end_date\":\"2026-12-10\","
+                        + "\"id\":\"not-an-integer\",\"title\":\"\"},"
+                        + healthItem(1, "2026-12-20", null, true, "Aktive Krankheit") + "]}"));
+        RunalyzeMetricsProvider provider = new RunalyzeMetricsProvider(client, FIXED_CLOCK, BERLIN);
+
+        TrainingMetrics metrics = provider.loadMetrics(DAY);
+
+        assertEquals(List.of(1L),
                 metrics.activeHealthIssues().stream().map(HealthIssue::id).toList());
     }
 
@@ -369,7 +389,13 @@ class RunalyzeMetricsProviderTest {
                         + "\"title\":\"Illness\",\"start_date\":\"not-a-date\"}]}"),
                 Map.of("get_health_diseases", "{\"items\":[{\"type\":\"illness\","
                         + "\"title\":\"Illness\",\"start_date\":\"2026-12-20\","
-                        + "\"end_date\":\"not-a-date\"}]}"));
+                        + "\"end_date\":\"not-a-date\"}]}"),
+                Map.of("get_health_diseases", "{\"items\":[{\"id\":\"not-an-integer\","
+                        + "\"type\":\"illness\",\"title\":\"Illness\","
+                        + "\"start_date\":\"2026-12-20\"}]}"),
+                Map.of("get_health_diseases", "{\"items\":[{\"type\":\"illness\","
+                        + "\"title\":\"Illness\",\"start_date\":\"2026-12-20\","
+                        + "\"is_current\":\"yes\"}]}"));
         for (Map<String, String> override : invalidCases) {
             Map<String, String> responses = validEmptyResponses();
             responses.putAll(override);
