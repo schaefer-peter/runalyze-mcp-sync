@@ -8,5 +8,4 @@ build
 *.iml
 .env
 .env.*
-README.md
-docker-compose.yml
+!.env.example
