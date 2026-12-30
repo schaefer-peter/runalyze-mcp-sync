@@ -1,0 +1,36 @@
+{
+  "items": [
+    {
+      "id": 1001,
+      "title": "Easy run",
+      "sport": "Running",
+      "type": "Easy run",
+      "date": "2026-12-28",
+      "datetime": "2026-12-28T18:00:00+01:00",
+      "source": "Garmin",
+      "distance": 8.1,
+      "duration": 2580,
+      "average_heart_rate": 142,
+      "maximum_heart_rate": 158,
+      "effective_vo2max": 48.2,
+      "description": null,
+      "notes": ""
+    },
+    {
+      "id": 1002,
+      "title": "Strength",
+      "sport": "Strength training",
+      "type": null,
+      "date": "2026-12-27",
+      "datetime": "2026-12-27T12:00:00+01:00",
+      "source": "Garmin",
+      "distance": null,
+      "duration": 1800,
+      "average_heart_rate": 118,
+      "maximum_heart_rate": 150,
+      "effective_vo2max": 45.0,
+      "description": null,
+      "notes": ""
+    }
+  ]
+}

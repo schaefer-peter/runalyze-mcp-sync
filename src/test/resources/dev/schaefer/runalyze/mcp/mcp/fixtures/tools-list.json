@@ -1,0 +1,409 @@
+{
+  "tools": [
+    {
+      "name": "get_activities",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Inclusive start date in YYYY-MM-DD format. Defaults to 30 days before end_date."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Inclusive end date in YYYY-MM-DD format. Defaults to today (UTC)."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 50,
+            "description": "Maximum number of activities to return, ordered by date descending. Defaults to 50."
+          },
+          "include_splits": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include splits and splits_custom in each activity item. Disabled by default to keep list responses compact."
+          }
+        }
+      },
+      "description": "Return a read-only list of user activities for a date range. Each item contains: id (integer), title (string|null), sport (string|null, e.g. \"Running\"), type (string|null, e.g. \"Race\"), date (YYYY-MM-DD), datetime (ISO 8601 with activity-local timezone offset when available), source (string, e.g. \"Garmin\"), distance (km, float|null), duration (seconds, integer), average_heart_rate (bpm, integer|null), maximum_heart_rate (bpm, integer|null), effective_vo2max (effective VO2max calculated by Runalyze including the account correction factor, in ml/kg/min, float|null), description (string|null), notes (string|null). When include_splits=true, each item also contains splits (device/auto laps: list of lap objects with index, distance, duration, pace, intensity, is_active) and splits_custom (user-edited laps: same structure as splits, empty list if not customized)."
+    },
+    {
+      "name": "get_activity_details",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "activity_id"
+        ],
+        "properties": {
+          "activity_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Internal Runalyze activity ID as returned by get_activities."
+          },
+          "include_streams": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include the per-sample time series in \"streams\". Disabled by default because raw streams are far too large for a single response. Always request only the streams you need via stream_fields."
+          },
+          "stream_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names of the streams to include, e.g. [\"heart_rate\", \"distance\"]. Required when include_streams=true. See streams_meta.available for the streams recorded for this activity."
+          },
+          "include_rr_intervals": {
+            "type": "boolean",
+            "default": false,
+            "description": "Include beat-to-beat RR intervals. Disabled by default; a one-hour recording contains several thousand values."
+          },
+          "max_points": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5000,
+            "default": 1000,
+            "description": "Maximum number of points per returned stream (0 or 10..5000). Longer streams are averaged in equal index buckets. Use small values for an overview and a time window for details. 0 disables downsampling and returns every recorded sample; only use it if the full resolution is really needed, a one-hour recording has several thousand points per stream."
+          },
+          "start_time": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Only return samples with streams.time >= start_time (moving time in seconds)."
+          },
+          "end_time": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Only return samples with streams.time <= end_time (moving time in seconds)."
+          }
+        }
+      },
+      "description": "Return read-only details for a single user activity. Fields prefixed with \"fit_\" are written by the device manufacturer into the FIT file (e.g. Garmin, Polar) and may be absent for activities from other sources. By default no per-sample time series is returned; use streams_meta to see what was recorded, then request only the streams you need with include_streams and stream_fields (required then). Streams are reduced to max_points (default 1000) by averaging equal index buckets (time/distance/coordinates: last value, stroke_type: most frequent value; max_points=0 returns full resolution, which can be very large) and can be limited to a time window with start_time/end_time. Response contains: id, title (string|null), sport (string|null), type (string|null), date (YYYY-MM-DD), datetime (ISO 8601 with activity-local timezone offset when available), source (string), distance (km, float|null), duration (moving time in seconds), elapsed_time (total elapsed time in seconds), elevation_up (meters, integer|null), elevation_down (meters, integer|null), original_elevation_up (meters from imported file, integer|null), original_elevation_down (meters from imported file, integer|null), average_heart_rate (bpm, integer|null), maximum_heart_rate (bpm, integer|null), recovery_hr (1-min recovery heart rate in bpm, integer|null), rpe (Rating of Perceived Exertion on the Borg scale 6–20, integer|null), fit_vo2max_estimate (VO2max estimate from FIT file in ml/kg/min, float|null), vo2max (effective VO2max calculated by Runalyze including the account correction factor, in ml/kg/min, float|null), use_vo2max (bool; false if this activity is excluded from the VO2max shape calculation), aerobic_decoupling_pace (Pa:Hr in %, float|null), aerobic_decoupling_power (Pw:Hr in %, float|null), fit_hrv_analysis (HRV score from FIT file, float|null), kcal (calories, integer|null), trimp (TRIMP training load score, float|null), fit_recovery_time (recovery time from FIT file in hours, float|null), fit_training_effect (aerobic training effect from FIT file, 1.0–5.0, float|null), fit_anaerobic_training_effect (anaerobic training effect from FIT file, 0.0–5.0, float|null), fit_primary_benefit (primary benefit from FIT file, 0=no benefit, 1=recovery, 2=base, 3=tempo, 4=threshold, 5=vo2max, 6=anaerobic, 7=sprint, int|null), fit_ftp (functional threshold power from FIT file in watts, integer|null), peak_epoc (peak excess post-exercise oxygen consumption in ml/kg, provided by FIT file, float|null), peak_epoc_estimate (peak excess post-exercise oxygen consumption in ml/kg, estimated by Runalyze, float|null), fit_sweat_loss (sweat loss from FIT file in ml, integer|null), cadence (raw stored cadence in rpm, integer|null), cadence_display_unit (\"rpm\" or \"spm\"), cadence_display_factor (integer; multiply cadence and streams.cadence by this factor to convert raw rpm values to the display unit), power (watts, integer|null), x_power (normalized/weighted power in watts, integer|null), gap (average grade adjusted speed in km/h, float|null), x_pace (normalized speed in km/h, float|null), x_gap (normalized grade adjusted speed in km/h, float|null), stride_length (meters, float|null), fit_performance_condition (performance condition from FIT file relative to baseline, -20..+20, integer|null), groundcontact (ms, integer|null), groundcontact_balance (% left, e.g. 50.1, float|null), vertical_oscillation (mm, integer|null), vertical_ratio (%, float|null), avg_respiratory_rate (breaths/min, float|null), climb_score (float|null), percentage_hilly (share of the distance on hilly terrain in %, 0..100, float|null), vam (vertical ascent speed in m/h, integer|null), total_strokes (swimming strokes, integer|null), swolf (average SWOLF per pool length, integer|null), pool_length (meters, float|null), subjective_feeling (1=weak, 2=not that good, 3=normal, 4=good, 5=strong, integer|null), notes (string|null), partner (string|null), equipment (list of equipment names), tags (list of tag names), weather_condition (unknown/sunny/fair/cloudy/changeable/rainy/snowing/heavyrain/foggy/thunderstorm/windy), temperature (°C, float|null), humidity (%, integer|null), wind_speed (km/h, float|null), wind_deg (degrees, integer|null), cloud_cover (%, integer|null), pressure (hPa, integer|null), streams (object|null, only present when include_streams=true; requested per-sample time series sharing the same sample indices; units per stream are listed in streams_meta.units; possible streams: distance, latitude, longitude, time (moving time), heart_rate, power_original, power_calculated, air_power, cadence (raw rpm, see cadence_display_factor), elevation_original, elevation_corrected, grade, temperature, ground_contact_time, vertical_oscillation, ground_contact_balance, respiratory_rate, left_right_balance, strokes, stroke_type (freestyle/backstroke/breaststroke/butterfly/drill/mixed), form_power, form_power_ratio (form_power / total power, computed by Runalyze), leg_spring_stiffness, impact_loading_rate (Stryd developer field), impact_load_factor (device field), step_speed_loss, performance_condition (relative to baseline, -20..+20), stamina, stamina_potential, muscle_oxygenation, muscle_oxygenation_2, total_haemoglobin, total_haemoglobin_2, pace and grade_adjusted_pace (smoothed as in the Runalyze activity view, s/km), w_prime_balance_power and w_prime_balance_pace (remaining W' in % based on the athlete's critical power/pace, computed by Runalyze)), streams_meta (object, always present, describes the time series without transferring it: available (names of the streams recorded for this activity), units (unit per available stream), sample_count (number of recorded samples), rr_intervals_count (integer), streams_included (bool), included (names of the returned streams), returned_points (points per returned stream), points_in_window (points before downsampling), downsampled (bool), rr_intervals_included (bool); only present if applicable: unknown_fields (requested names that do not exist), unavailable (requested streams that could not be calculated, e.g. W' balance without critical power), window (start_time, end_time, start_index, end_index), window_ignored (true if no time stream exists)), rr_intervals (list of RR/beat-to-beat intervals in ms from HRV recording, integer|null, only present when include_rr_intervals=true; NOT time-aligned with the \"streams\" arrays, which are indexed per GPS/sensor sample rather than per heartbeat), dfa (object|null; only present for Premium accounts and only when DFA-alpha1 (Detrended Fluctuation Analysis) HRV data was recorded for this activity, otherwise null; contains avg/min/max [unitless DFA-alpha1 scaling exponent], percentage_above_aerobic_threshold [%], percentage_below_anaerobic_threshold [%], percentage_valid [%], percentage_artifacts [%], estimated_aerobic_threshold_power [W]/_heart_rate [bpm]/_pace_seconds_per_km plus matching _feasible boolean flags), developer_fields (list|null; FIT developer fields recorded by Connect IQ apps or sensors such as Stryd, null if none; each entry contains source (\"session\" for a single session value, \"trackdata\" for an aggregate of the recorded series), key (raw field name from the FIT file), name (display name), unit (string|null), aggregate (\"min\"/\"avg\"/\"max\" for trackdata entries, null for session values), value (number|string)), splits (device/auto laps: list of lap objects with index, distance, duration, pace, intensity, is_active), splits_custom (user-edited laps: same structure as splits, empty list if not customized), route_name (string|null), zone_distribution_pace/zone_distribution_hr/zone_distribution_power (arrays of integer percentages per configured zone, 0..100 each, nullable), description (string|null)."
+    },
+    {
+      "name": "get_blood_glucose_trend",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Inclusive start date in YYYY-MM-DD format. Defaults to 30 days before end_date."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Inclusive end date in YYYY-MM-DD format. Defaults to today (UTC)."
+          }
+        }
+      },
+      "description": "Return blood glucose entries for a date range. Each item contains: blood_glucose (mg/dL, integer), unit (\"mg/dL\"), date (YYYY-MM-DD), datetime (ISO 8601 UTC|null), source (e.g. \"Manual\"). Defaults to the last 30 days."
+    },
+    {
+      "name": "get_blood_pressure_trend",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Inclusive start date in YYYY-MM-DD format. Defaults to 30 days before end_date."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Inclusive end date in YYYY-MM-DD format. Defaults to today (UTC)."
+          }
+        }
+      },
+      "description": "Return blood pressure entries for a date range. Each item contains: systolic (mmHg), diastolic (mmHg), heart_rate (bpm|null), unit (\"mmHg\"), date (YYYY-MM-DD), datetime (ISO 8601 UTC|null), source (e.g. \"Manual\"). Defaults to the last 30 days."
+    },
+    {
+      "name": "get_body_temperature_trend",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Inclusive start date in YYYY-MM-DD format. Defaults to 30 days before end_date."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Inclusive end date in YYYY-MM-DD format. Defaults to today (UTC)."
+          }
+        }
+      },
+      "description": "Return body temperature entries for a date range. Each item contains: temperature (°C, float), location (e.g. \"wrist\"|null), unit (\"°C\"), date (YYYY-MM-DD), datetime (ISO 8601 UTC|null), source (e.g. \"Garmin\"). Defaults to the last 30 days."
+    },
+    {
+      "name": "get_calculations",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "description": "Return current training calculations for the authenticated user. effectiveVO2max: current effective VO2max. fitness (CTL): chronic training load (absolute + percent of historical max). fatigue (ATL): acute training load (absolute + percent of historical max). performance (TSB): training stress balance (fitness - fatigue). acuteChronicWorkloadRatio: A:C ratio (optimum range 0.8–1.3). easyTrimp: recommended TRIMP load to reach TSB=0, with lower (A:C=0.8) and upper (A:C=1.3) bounds. restDays: days of rest needed to reach TSB=0. marathonShape: current endurance level in %. hrvBaseline + hrvNormalRange: HRV baseline and normal range (null without health_hrv_read scope). monotonyValue: training monotony (0.29–1.0, warning from 0.6, critical from 0.67). trainingStrain: training strain. Requires athlete_statistics_read scope."
+    },
+    {
+      "name": "get_daily_notes",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Inclusive start date in YYYY-MM-DD format. Defaults to 30 days before end_date."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Inclusive end date in YYYY-MM-DD format. Defaults to today (UTC)."
+          }
+        }
+      },
+      "description": "Return daily notes for a date range. Each item contains: date (YYYY-MM-DD), note (string), source (e.g. \"manual\"). Defaults to the last 30 days."
+    },
+    {
+      "name": "get_health_diseases",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Inclusive start date in YYYY-MM-DD format. Defaults to 5 years before end_date."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Inclusive end date in YYYY-MM-DD format. Defaults to today (UTC)."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "default": 50,
+            "description": "Maximum number of disease/injury entries to return, ordered by active first, then newest start date."
+          }
+        }
+      },
+      "description": "Return a read-only list of the user's health disease and injury entries for a date range. Each item contains: id (integer|null), type (machine-readable disease/injury type string), type_label (human-readable disease/injury type label), start_date (YYYY-MM-DD), end_date (YYYY-MM-DD|null, null for ongoing/current entries), is_current (boolean), number_of_days (integer duration in days), title (string), note (string|null), body_party (human-readable affected body part label), disease_label (string|null, specific disease/injury label if known), source (string, e.g. imported provider or manual), created_at (ISO 8601 datetime|null), latest_pain_level (integer|null, latest recorded pain level), average_pain_level (float|null), pain_level_range (two-element integer array [min, max]|null), pain_level_history (list of { id (integer|null), date (YYYY-MM-DD), pain_level (integer), note (string|null) })."
+    },
+    {
+      "name": "get_health_metrics",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "description": "Return the latest available health metric for each type for the authenticated user. sleep: {duration, rem_duration, light_sleep_duration, deep_sleep_duration, awake_duration, quality (0-100), hr_average, hr_lowest, respiration_rate, spo2_average, unit \"min\", date, datetime, source}. hrv: {hrv, metric, measurement_type, unit, date, datetime, source}. resting_heart_rate: {heart_rate, unit \"bpm\", date, datetime, source}. blood_glucose: {blood_glucose, unit \"mg/dL\", date, datetime, source}. blood_pressure: {systolic, diastolic, heart_rate, unit \"mmHg\", date, datetime, source}. weight: {weight, fat_percentage, water_percentage, muscle_percentage, bone_percentage, unit \"kg\", date, datetime, source}. body_temperature: {temperature, location, unit \"°C\", date, datetime, source}. mental: {fatigue, stress, mood (0-10), overall_state, date, source}. daily_note: {date, note, source}. All numeric fields are null when not recorded. Only metrics matching token scopes are included."
+    },
+    {
+      "name": "get_historical_races",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Inclusive start date in YYYY-MM-DD format. Defaults to 1970-01-01."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Inclusive end date in YYYY-MM-DD format. Defaults to today (UTC)."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "description": "Optional maximum number of race results to return, ordered by date descending. If omitted, the full history is returned."
+          }
+        }
+      },
+      "description": "Return a read-only list of the user's historical race results for a date range. Each item contains: activity_id (integer, usable with get_activity_details), name (string), date (YYYY-MM-DD), datetime (ISO 8601), sport (string|null), distance (activity distance in km, float|null), official_distance (race distance in km, float|null), official_time (finish time in seconds, float|null; null if the race was not finished, then distance is the distance covered), officially_measured (bool), place_total/place_gender/place_ageclass (integer|null), participants_total/participants_gender/participants_ageclass (integer|null), priority_level (integer), status (string label), is_funrace (bool)."
+    },
+    {
+      "name": "get_hrv_trend",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Inclusive start date in YYYY-MM-DD format. Defaults to 30 days before end_date."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Inclusive end date in YYYY-MM-DD format. Defaults to today (UTC)."
+          }
+        }
+      },
+      "description": "Return HRV (Heart Rate Variability) entries for a date range. Each item contains: hrv (numeric value), metric (e.g. \"RMSSD\"), measurement_type (e.g. \"overnight\"|null), unit (e.g. \"ms\"|null), date (YYYY-MM-DD), datetime (ISO 8601 UTC|null), source (e.g. \"Garmin\"). Defaults to the last 30 days."
+    },
+    {
+      "name": "get_mental_state_trend",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Inclusive start date in YYYY-MM-DD format. Defaults to 30 days before end_date."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Inclusive end date in YYYY-MM-DD format. Defaults to today (UTC)."
+          }
+        }
+      },
+      "description": "Return mental state entries for a date range. Each item contains: fatigue (0-10|null), stress (0-10|null), mood (0-10|null), overall_state (computed average, float|null), date (YYYY-MM-DD), source (e.g. \"Manual\"). Defaults to the last 30 days."
+    },
+    {
+      "name": "get_performance_trend",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Inclusive start date in YYYY-MM-DD format. Defaults to 90 days before end_date."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Inclusive end date in YYYY-MM-DD format. Defaults to today (UTC), later dates are capped to today."
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week"
+            ],
+            "description": "One item per day or per week. Defaults to \"day\" for up to 92 days, otherwise \"week\"."
+          }
+        }
+      },
+      "description": "Return the history of the training calculations for a date range (get_calculations only returns today). Each item contains: date (YYYY-MM-DD), trimp (training load of that day), ctl (fitness, chronic training load) + ctl_percent (of historical max), atl (fatigue, acute training load) + atl_percent (of historical max), tsb (training stress balance = ctl - atl), ac_ratio (acute:chronic workload ratio, optimum 0.8–1.3), monotony (0.29–1.0, warning from 0.6, critical from 0.67) and training_strain (both over the last 7 days), effective_vo2max and marathon_shape (endurance level in %, null without running data), hrv_baseline (7-day mean) and hrv_normal_range (60-day mean ± 0.75 SD), both null without health_hrv_read scope or HRV data. With resolution \"week\" each item covers seven days ending at date (period_start is the first day): trimp is the sum, all other values are those of the last day. Defaults to the last 90 days. resolution defaults to \"day\" for up to 92 days and to \"week\" otherwise. Limits: 366 days for \"day\", 1096 days for \"week\". Requires athlete_statistics_read scope."
+    },
+    {
+      "name": "get_planned_races",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Inclusive start date in YYYY-MM-DD format. Defaults to today (UTC). Use an earlier date to include past planned races."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Inclusive end date in YYYY-MM-DD format. Defaults to two years from today (UTC)."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "Optional maximum number of planned races to return, ordered by date ascending. If omitted, all races in the range are returned."
+          }
+        }
+      },
+      "description": "Return a read-only list of the user's planned (upcoming) race events for a date range, ordered by date ascending. These are the goal races the user is training towards, not finished races (use get_historical_races for results). Each item contains: id (integer), name (string), date (YYYY-MM-DD), description (string|null), priority_level (integer, 0=none, 1=A, 2=B, 3=C, 4=D), priority (string label, one of unknown/A/B/C/D, where A is a season highlight and D a fun event), is_multi_sport (bool), goal_distance (target distance in km, float|null), goal_duration (target time in seconds, integer|null), start_location (geohash prefix, string|null), days_until (integer, days from today, negative if the date has passed), legs (array, one entry per sport leg, ordered; multi-sport events have several, single-sport events usually one). Each leg contains: order (integer), sport (string|null), distance (leg distance in km, float|null), duration (leg duration in seconds, integer|null), goal_distance (in km, float|null), goal_duration (in seconds, integer|null), activity_id (integer|null, set once the leg has been matched to a recorded activity, usable with get_activity_details)."
+    },
+    {
+      "name": "get_planned_workouts",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Inclusive start date in YYYY-MM-DD format. Defaults to today (UTC)."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Inclusive end date in YYYY-MM-DD format. Defaults to 90 days from start_date."
+          }
+        }
+      },
+      "description": "Return the user's scheduled workouts (calendar entries) for a date range, ordered by date ascending. Call this before schedule_workout to avoid scheduling the same workout twice. Each item contains: planned_id (integer, usable with reschedule_planned_workout and delete_planned_workout), date (YYYY-MM-DD), workout_id (integer, see get_workouts), title (string), sport (string), sync (object, provider name to pending/synced/failed for providers the workout was sent to)."
+    },
+    {
+      "name": "get_prognosis",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "description": "Return the user's running race prognosis (predicted finish times for standard distances) and personal bests based on the user's configured prediction model. Predictions are only available if the user has sufficient race data; check predictions_available first. Response contains: predictions_available (bool), model (string, e.g. \"vo2max\", \"cp\", \"steffny\", \"cameron\", \"cpp\", \"agegrade\"), distances (array of { distance (km, float), prognosis_seconds (integer|null), personal_best ({ activity_id, official_time (seconds, float|null), official_distance (km, float|null) }|null) }), durations (array of { duration_seconds (integer), prognosis_kilometers (float|null), personal_best ({ activity_id, official_time (seconds, float|null), official_distance (km, float|null) }|null) })."
+    },
+    {
+      "name": "get_resting_heart_rate_trend",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Inclusive start date in YYYY-MM-DD format. Defaults to 30 days before end_date."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Inclusive end date in YYYY-MM-DD format. Defaults to today (UTC)."
+          }
+        }
+      },
+      "description": "Return resting heart rate entries for a date range. Each item contains: heart_rate (bpm, integer), unit (\"bpm\"), date (YYYY-MM-DD), datetime (ISO 8601 UTC|null), source (e.g. \"Garmin\"). Defaults to the last 30 days."
+    },
+    {
+      "name": "get_routes",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "description": "Maximum number of routes, default 50."
+          }
+        }
+      },
+      "description": "Return the GPS routes the user has planned or imported in Runalyze, last changed first. These are not recorded activities. Each item contains: id (integer), name (string), sport (string), distance (km, float), ascent and descent (m, integer|null), is_public (bool), url (page with map, download and sending to devices). The points of the route are not included."
+    },
+    {
+      "name": "get_sleep_summary",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Inclusive start date in YYYY-MM-DD format. Defaults to 14 days before end_date."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Inclusive end date in YYYY-MM-DD format. Defaults to today (UTC)."
+          }
+        }
+      },
+      "description": "Return sleep entries for a date range. Each item contains: duration [min], rem_duration [min|null], light_sleep_duration [min|null], deep_sleep_duration [min|null], awake_duration [min|null], quality (0-100|null), hr_average [bpm|null], hr_lowest [bpm|null], respiration_rate [breaths/min|null], spo2_average [%|null], unit (\"min\"), date (YYYY-MM-DD, wake-up date), datetime (ISO 8601 UTC|null), source, is_nap (true for naps during the day, false for the main sleep). Defaults to the last 14 days."
+    },
+    {
+      "name": "get_weight_trend",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Inclusive start date in YYYY-MM-DD format. Defaults to 30 days before end_date."
+          },
+          "end_date": {
+            "type": "string",
+            "description": "Inclusive end date in YYYY-MM-DD format. Defaults to today (UTC)."
+          }
+        }
+      },
+      "description": "Return body composition entries for a date range. Each item contains: weight (kg|null), fat_percentage (%|null), water_percentage (%|null), muscle_percentage (%|null), bone_percentage (%|null), unit (\"kg\"), date (YYYY-MM-DD), datetime (ISO 8601 UTC|null), source (e.g. \"Garmin\"). Defaults to the last 30 days."
+    },
+    {
+      "name": "get_workouts",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Optional case-insensitive filter on the title."
+          },
+          "sport": {
+            "type": "string",
+            "description": "Optional sport filter, e.g. running, cycling, swimming."
+          },
+          "include_archived": {
+            "type": "boolean",
+            "description": "Include archived workouts. Defaults to false."
+          }
+        }
+      },
+      "description": "Return the user's structured workouts (the workout library, not recorded activities), newest first. Always call this before create_workout and reuse a matching workout instead of creating a duplicate. Each item contains: id (integer, usable with schedule_workout), title (string), description (string|null), sport (string), list_id (integer|null), list_title (string|null), created_via_mcp (bool), created_at (YYYY-MM-DD|null), steps (array, same format as the steps argument of create_workout)."
+    }
+  ]
+}
