@@ -72,7 +72,7 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
         SleepMetrics sleep = mapSleep(sleepRoot, date);
         HrvMetrics hrv = mapHrv(hrvRoot, calculationsRoot, date);
         TrainingLoadMetrics load = mapLoad(calculationsRoot, date);
-        List<ActivitySummary> activities = mapActivities(activitiesRoot);
+        List<ActivitySummary> activities = mapActivities(activitiesRoot, date);
 
         return new TrainingMetrics(date, sleep, hrv, load, activities);
     }
@@ -183,11 +183,14 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
         return new TrainingLoadMetrics(date, ctl, atl, tsb, acwr);
     }
 
-    private List<ActivitySummary> mapActivities(JsonNode root) {
+    private List<ActivitySummary> mapActivities(JsonNode root, LocalDate targetDate) {
         JsonNode items = requireItems(root, TOOL_GET_ACTIVITIES);
         Instant now = clock.instant();
-        Instant cutoff = now.minus(Duration.ofHours(ELAPSED_HOURS));
-        LocalDate logicalDate = now.atZone(zoneId).toLocalDate();
+        LocalDate currentDate = now.atZone(zoneId).toLocalDate();
+        Instant windowEnd = targetDate.equals(currentDate)
+                ? now
+                : targetDate.plusDays(1).atStartOfDay(zoneId).toInstant().minusNanos(1);
+        Instant cutoff = windowEnd.minus(Duration.ofHours(ELAPSED_HOURS));
         List<ActivitySummary> activities = new ArrayList<>();
 
         for (JsonNode item : items) {
@@ -199,11 +202,11 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
                     ? itemDate(item, TOOL_GET_ACTIVITIES)
                     : timestamp.atZone(zoneId).toLocalDate();
             if (timestamp != null) {
-                if (timestamp.isBefore(cutoff) || timestamp.isAfter(now)) {
+                if (timestamp.isBefore(cutoff) || timestamp.isAfter(windowEnd)) {
                     continue;
                 }
-            } else if (activityDate.isBefore(logicalDate.minusDays(1))
-                    || activityDate.isAfter(logicalDate)) {
+            } else if (activityDate.isBefore(targetDate.minusDays(1))
+                    || activityDate.isAfter(targetDate)) {
                 // The verified get_activities schema may omit datetime. In that case the
                 // rolling 24-hour window degrades to date precision: previous local day
                 // and today, rather than claiming a precise 24-hour window.

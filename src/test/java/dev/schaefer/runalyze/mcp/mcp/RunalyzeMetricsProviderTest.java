@@ -161,6 +161,25 @@ class RunalyzeMetricsProviderTest {
     }
 
     @Test
+    void usesRequestedDateForHistoricalActivityWindow() {
+        CapturingClient client = new CapturingClient(Map.of(
+                "get_sleep_summary", "{\"items\":[]}",
+                "get_hrv_trend", "{\"items\":[]}",
+                "get_calculations", "{}",
+                "get_activities", "{\"items\":["
+                        + "{\"id\":1,\"sport\":\"Running\",\"date\":\"2026-12-28\","
+                        + "\"datetime\":\"2026-12-28T10:00:00+01:00\",\"duration\":1800},"
+                        + "{\"id\":2,\"sport\":\"Running\",\"date\":\"2026-12-27\","
+                        + "\"datetime\":\"2026-12-27T22:00:00+01:00\",\"duration\":1800}]}"));
+        RunalyzeMetricsProvider provider = new RunalyzeMetricsProvider(client, FIXED_CLOCK, BERLIN);
+
+        TrainingMetrics metrics = provider.loadMetrics(DAY.minusDays(1));
+
+        assertEquals(List.of(new ActivitySummary(1L, DAY.minusDays(1), "Running", 30, null, null)),
+                metrics.recentActivities());
+    }
+
+    @Test
     void includesDateOnlyActivitiesWithinLocalDateWindowWhenTimestampIsMissing() {
         CapturingClient client = new CapturingClient(Map.of(
                 "get_sleep_summary", "{\"items\":[]}",

@@ -88,10 +88,15 @@ public class FakeRunalyzeMcpServer implements QuarkusTestResourceLifecycleManage
             throw new IllegalStateException("Failed to start fake MCP server", e);
         }
         server.createContext("/mcp", this::handle);
+        server.createContext("/prefix/mcp", this::handle);
         server.start();
         String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/mcp";
         URL.set(url);
         reset();
+        return configOverrides(url);
+    }
+
+    protected Map<String, String> configOverrides(String url) {
         return Map.of(
                 "runalyze.mcp.url", url,
                 "runalyze.mcp.api-key", "test-token",

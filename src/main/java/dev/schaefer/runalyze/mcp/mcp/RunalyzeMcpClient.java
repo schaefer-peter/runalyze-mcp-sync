@@ -6,6 +6,7 @@ import io.modelcontextprotocol.client.transport.McpHttpClientTransportAuthorizat
 import io.modelcontextprotocol.spec.McpError;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpTransportException;
+import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
@@ -17,7 +18,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.function.Supplier;
+import java.util.Optional;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -45,12 +47,16 @@ public class RunalyzeMcpClient implements McpClient {
     @Inject
     public RunalyzeMcpClient(
             @ConfigProperty(name = "runalyze.mcp.url") String url,
-            @ConfigProperty(name = "runalyze.mcp.api-key", defaultValue = "") String apiKey,
+            @ConfigProperty(name = "runalyze.mcp.api-key") Optional<String> apiKey,
             @ConfigProperty(name = "runalyze.mcp.request-timeout-ms", defaultValue = "15000")
             long requestTimeoutMillis,
             @ConfigProperty(name = "runalyze.mcp.connect-timeout-ms", defaultValue = "5000")
             long connectTimeoutMillis) {
-        this(url, apiKey, Duration.ofMillis(requestTimeoutMillis), Duration.ofMillis(connectTimeoutMillis));
+        this(
+                url,
+                apiKey.map(String::trim).filter(value -> !value.isEmpty()).orElse(""),
+                Duration.ofMillis(requestTimeoutMillis),
+                Duration.ofMillis(connectTimeoutMillis));
     }
 
     /**
@@ -79,16 +85,16 @@ public class RunalyzeMcpClient implements McpClient {
         McpSchema.CallToolRequest request = McpSchema.CallToolRequest.builder(toolName)
                 .arguments(toolArguments)
                 .build();
-        return executeSanitised(toolName, () -> {
-            McpSchema.CallToolResult result = sdkClient().callTool(request);
+        return executeSanitised(toolName, activeClient -> {
+            McpSchema.CallToolResult result = activeClient.callTool(request);
             return extractResult(toolName, result);
         });
     }
 
     @Override
     public List<McpToolContract> listTools() {
-        return executeSanitised("tools/list", () -> {
-            McpSchema.ListToolsResult result = sdkClient().listTools();
+        return executeSanitised("tools/list", activeClient -> {
+            McpSchema.ListToolsResult result = activeClient.listTools();
             List<McpToolContract> contracts = new ArrayList<>();
             if (result.tools() != null) {
                 for (McpSchema.Tool tool : result.tools()) {
@@ -103,14 +109,23 @@ public class RunalyzeMcpClient implements McpClient {
         });
     }
 
-    private <T> T executeSanitised(String action, Supplier<T> operation) {
+    private <T> T executeSanitised(String action, Function<McpSyncClient, T> operation) {
+        McpSyncClient activeClient;
         try {
-            return operation.get();
+            activeClient = sdkClient();
         } catch (McpClientException e) {
-            resetClient();
             throw e;
         } catch (RuntimeException e) {
-            resetClient();
+            throw translateFailure(action, e);
+        }
+        try {
+            return operation.apply(activeClient);
+        } catch (McpClientException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            if (shouldReset(e)) {
+                resetClient(activeClient);
+            }
             throw translateFailure(action, e);
         }
     }
@@ -132,13 +147,29 @@ public class RunalyzeMcpClient implements McpClient {
         if (configuredUrl == null || configuredUrl.isBlank()) {
             throw new McpClientException("Runalyze MCP URL is not configured");
         }
-        URI uri = URI.create(configuredUrl.trim());
+        URI uri;
+        try {
+            uri = URI.create(configuredUrl.trim());
+        } catch (IllegalArgumentException e) {
+            throw new McpClientException("Runalyze MCP URL is invalid");
+        }
         if (uri.getScheme() == null || uri.getRawAuthority() == null) {
             throw new McpClientException("Runalyze MCP URL is invalid");
         }
         String baseUrl = uri.getScheme() + "://" + uri.getRawAuthority();
         String path = uri.getRawPath();
-        String endpoint = path == null || path.isBlank() || "/".equals(path) ? DEFAULT_ENDPOINT : path;
+        String endpointPath;
+        if (path == null || path.isBlank() || "/".equals(path)) {
+            endpointPath = DEFAULT_ENDPOINT;
+        } else if (path.endsWith(DEFAULT_ENDPOINT)) {
+            endpointPath = path;
+        } else if (path.endsWith("/")) {
+            endpointPath = path + "mcp";
+        } else {
+            endpointPath = path + DEFAULT_ENDPOINT;
+        }
+        String query = uri.getRawQuery();
+        String endpoint = query == null || query.isBlank() ? endpointPath : endpointPath + "?" + query;
         HttpClientStreamableHttpTransport transport = HttpClientStreamableHttpTransport.builder(baseUrl)
                 .endpoint(endpoint)
                 .connectTimeout(connectTimeout)
@@ -154,18 +185,40 @@ public class RunalyzeMcpClient implements McpClient {
                 .build();
     }
 
-    private void resetClient() {
+    private void resetClient(McpSyncClient failedClient) {
+        McpSyncClient toClose = null;
         synchronized (lock) {
-            McpSyncClient current = client;
-            client = null;
-            if (current != null) {
-                try {
-                    current.close();
-                } catch (RuntimeException e) {
-                    LOG.debug("Failed to close MCP client after error");
-                }
+            if (client == failedClient) {
+                client = null;
+                toClose = failedClient;
             }
         }
+        closeQuietly(toClose);
+    }
+
+    @PreDestroy
+    void close() {
+        McpSyncClient current;
+        synchronized (lock) {
+            current = client;
+            client = null;
+        }
+        closeQuietly(current);
+    }
+
+    private void closeQuietly(McpSyncClient toClose) {
+        if (toClose == null) {
+            return;
+        }
+        try {
+            toClose.close();
+        } catch (RuntimeException e) {
+            LOG.debug("Failed to close MCP client");
+        }
+    }
+
+    private boolean shouldReset(Throwable error) {
+        return !hasCause(error, McpError.class);
     }
 
     private String extractResult(String toolName, McpSchema.CallToolResult result) {
@@ -195,6 +248,7 @@ public class RunalyzeMcpClient implements McpClient {
     }
 
     private McpClientException translateFailure(String action, Throwable error) {
+        LOG.warnf("Runalyze MCP failure while calling '%s': %s", action, causeClassNames(error));
         if (hasCause(error, McpHttpClientTransportAuthorizationException.class)) {
             return new McpClientException("Runalyze MCP authentication failed");
         }
@@ -222,5 +276,18 @@ public class RunalyzeMcpClient implements McpClient {
             current = current.getCause();
         }
         return false;
+    }
+
+    private String causeClassNames(Throwable error) {
+        List<String> names = new ArrayList<>();
+        Throwable current = error;
+        while (current != null) {
+            names.add(current.getClass().getSimpleName());
+            if (current.getCause() == current) {
+                break;
+            }
+            current = current.getCause();
+        }
+        return String.join(" -> ", names);
     }
 }

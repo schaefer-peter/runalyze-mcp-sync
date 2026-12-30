@@ -9,6 +9,7 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.Optional;
 
 /**
  * Produces the application's logical clock and configured timezone.
@@ -25,11 +26,10 @@ public class ClockProducer {
     @Inject
     public ClockProducer(
             @ConfigProperty(name = "coach.timezone", defaultValue = "Europe/Berlin") String timezone,
-            @ConfigProperty(name = "coach.clock.fixed-instant", defaultValue = "") String fixedInstant) {
+            @ConfigProperty(name = "coach.clock.fixed-instant") Optional<String> fixedInstant) {
         this.zoneId = ZoneId.of(timezone);
-        this.clock = fixedInstant == null || fixedInstant.isBlank()
-                ? Clock.system(zoneId)
-                : Clock.fixed(Instant.parse(fixedInstant.trim()), zoneId);
+        String instant = fixedInstant.map(String::trim).filter(value -> !value.isEmpty()).orElse(null);
+        this.clock = instant == null ? Clock.system(zoneId) : Clock.fixed(Instant.parse(instant), zoneId);
     }
 
     @Produces

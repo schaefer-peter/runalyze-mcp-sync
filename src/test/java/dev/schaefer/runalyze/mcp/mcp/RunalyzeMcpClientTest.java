@@ -114,6 +114,47 @@ class RunalyzeMcpClientTest {
     }
 
     @Test
+    void recoversAfterAuthenticationFailureWithFreshSession() {
+        FakeRunalyzeMcpServer.setFailure(FakeRunalyzeMcpServer.Failure.AUTH);
+        RunalyzeMcpClient client = newClient("test-token");
+        assertThrows(McpClientException.class, () -> client.callTool("get_calculations", Map.of()));
+
+        FakeRunalyzeMcpServer.setFailure(FakeRunalyzeMcpServer.Failure.NONE);
+
+        String result = client.callTool("get_calculations", Map.of());
+        JsonNode expected = FakeRunalyzeMcpServer.fixture("calculations-response.json");
+        assertEquals(expected, MAPPER.readTree(result));
+    }
+
+    @Test
+    void normalizesBaseUrlAndPathPrefixToMcpEndpoint() {
+        String base = FakeRunalyzeMcpServer.url().replace("/mcp", "");
+        RunalyzeMcpClient fromBase = new RunalyzeMcpClient(
+                base, "test-token", Duration.ofSeconds(5), Duration.ofSeconds(2));
+        String result = fromBase.callTool("get_calculations", Map.of());
+        assertEquals(FakeRunalyzeMcpServer.fixture("calculations-response.json"), MAPPER.readTree(result));
+        assertEquals("/mcp", FakeRunalyzeMcpServer.capturedPaths().get(0));
+
+        FakeRunalyzeMcpServer.reset();
+        RunalyzeMcpClient prefixed = new RunalyzeMcpClient(
+                base + "/prefix", "test-token", Duration.ofSeconds(5), Duration.ofSeconds(2));
+        prefixed.callTool("get_calculations", Map.of());
+        assertEquals("/prefix/mcp", FakeRunalyzeMcpServer.capturedPaths().get(0));
+    }
+
+    @Test
+    void rejectsInvalidUrlWithoutExposingToken() {
+        RunalyzeMcpClient client = new RunalyzeMcpClient(
+                "not a url", "secret-token", Duration.ofSeconds(2), Duration.ofSeconds(1));
+
+        McpClientException exception = assertThrows(
+                McpClientException.class, () -> client.callTool("get_calculations", Map.of()));
+
+        assertEquals("Runalyze MCP URL is invalid", exception.getMessage());
+        assertFalse(exception.getMessage().contains("secret-token"));
+    }
+
+    @Test
     void turnsUnreachableServerIntoSanitisedClientError() throws Exception {
         int unusedPort;
         try (ServerSocket socket = new ServerSocket(0)) {
