@@ -16,6 +16,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -110,23 +111,30 @@ public class RunalyzeMcpClient implements McpClient {
     }
 
     private <T> T executeSanitised(String action, Function<McpSyncClient, T> operation) {
-        McpSyncClient activeClient;
-        try {
-            activeClient = sdkClient();
-        } catch (McpClientException e) {
-            throw e;
-        } catch (RuntimeException e) {
-            throw translateFailure(action, e);
-        }
-        try {
-            return operation.apply(activeClient);
-        } catch (McpClientException e) {
-            throw e;
-        } catch (RuntimeException e) {
-            if (shouldReset(e)) {
-                resetClient(activeClient);
+        while (true) {
+            McpSyncClient activeClient;
+            try {
+                activeClient = sdkClient();
+            } catch (McpClientException e) {
+                throw e;
+            } catch (RuntimeException e) {
+                throw translateFailure(action, e);
             }
-            throw translateFailure(action, e);
+            synchronized (activeClient) {
+                if (client != activeClient) {
+                    continue;
+                }
+                try {
+                    return operation.apply(activeClient);
+                } catch (McpClientException e) {
+                    throw e;
+                } catch (RuntimeException e) {
+                    if (shouldReset(e)) {
+                        resetClient(activeClient);
+                    }
+                    throw translateFailure(action, e);
+                }
+            }
         }
     }
 
@@ -153,8 +161,15 @@ public class RunalyzeMcpClient implements McpClient {
         } catch (IllegalArgumentException e) {
             throw new McpClientException("Runalyze MCP URL is invalid");
         }
-        if (uri.getScheme() == null || uri.getRawAuthority() == null) {
+        if (uri.getScheme() == null || uri.getRawAuthority() == null
+                || (!"http".equalsIgnoreCase(uri.getScheme())
+                        && !"https".equalsIgnoreCase(uri.getScheme()))) {
             throw new McpClientException("Runalyze MCP URL is invalid");
+        }
+        if ("http".equalsIgnoreCase(uri.getScheme())
+                && !apiKey.isBlank()
+                && !isLoopbackHost(uri.getHost())) {
+            throw new McpClientException("Runalyze MCP URL must use HTTPS for non-loopback hosts");
         }
         String baseUrl = uri.getScheme() + "://" + uri.getRawAuthority();
         String rawPath = uri.getRawPath();
@@ -218,15 +233,18 @@ public class RunalyzeMcpClient implements McpClient {
 
     private String extractResult(String toolName, McpSchema.CallToolResult result) {
         if (result == null) {
+            LOG.warnf("Runalyze MCP tool '%s' returned an invalid response", toolName);
             throw McpJson.invalidResponse(toolName);
         }
         if (Boolean.TRUE.equals(result.isError())) {
+            LOG.warnf("Runalyze MCP tool '%s' returned an error", toolName);
             throw new McpClientException("Runalyze MCP tool '" + toolName + "' returned an error");
         }
         if (result.structuredContent() != null) {
             try {
                 return McpJson.write(result.structuredContent());
             } catch (RuntimeException e) {
+                LOG.warnf("Runalyze MCP tool '%s' returned an invalid response", toolName);
                 throw McpJson.invalidResponse(toolName);
             }
         }
@@ -237,9 +255,22 @@ public class RunalyzeMcpClient implements McpClient {
                 .filter(Objects::nonNull)
                 .collect(Collectors.joining("\n"));
         if (text.isBlank()) {
+            LOG.warnf("Runalyze MCP tool '%s' returned an invalid response", toolName);
             throw McpJson.invalidResponse(toolName);
         }
         return text;
+    }
+
+    private boolean isLoopbackHost(String host) {
+        if (host == null) {
+            return false;
+        }
+        String normalized = host.toLowerCase(Locale.ROOT);
+        return "localhost".equals(normalized)
+                || "::1".equals(normalized)
+                || "[::1]".equals(normalized)
+                || "127.0.0.1".equals(normalized)
+                || normalized.startsWith("127.");
     }
 
     private McpClientException translateFailure(String action, Throwable error) {

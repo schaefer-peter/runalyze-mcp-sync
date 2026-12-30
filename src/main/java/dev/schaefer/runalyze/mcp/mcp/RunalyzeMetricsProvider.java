@@ -100,6 +100,8 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
 
     private SleepMetrics mapSleep(JsonNode root, LocalDate targetDate) {
         JsonNode items = requireItems(root, TOOL_GET_SLEEP_SUMMARY);
+        Double longestDuration = null;
+        Double longestQuality = null;
         for (JsonNode item : items) {
             requireObject(item, TOOL_GET_SLEEP_SUMMARY);
             LocalDate date = itemDate(item, TOOL_GET_SLEEP_SUMMARY);
@@ -115,9 +117,14 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
                 throw McpJson.invalidResponse(TOOL_GET_SLEEP_SUMMARY);
             }
             Double quality = optionalDouble(item, "quality", TOOL_GET_SLEEP_SUMMARY);
-            return new SleepMetrics(targetDate, durationMinutes / 60.0, quality);
+            if (longestDuration == null || durationMinutes > longestDuration) {
+                longestDuration = durationMinutes;
+                longestQuality = quality;
+            }
         }
-        return null;
+        return longestDuration == null
+                ? null
+                : new SleepMetrics(targetDate, longestDuration / 60.0, longestQuality);
     }
 
     private HrvMetrics mapHrv(JsonNode hrvRoot, JsonNode calculationsRoot, LocalDate targetDate) {

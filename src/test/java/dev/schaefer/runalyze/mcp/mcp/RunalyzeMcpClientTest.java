@@ -167,6 +167,18 @@ class RunalyzeMcpClientTest {
     }
 
     @Test
+    void rejectsPlainHttpForNonLoopbackHostsWhenTokenIsConfigured() {
+        RunalyzeMcpClient client = new RunalyzeMcpClient(
+                "http://example.com/mcp", "secret-token", Duration.ofSeconds(2), Duration.ofSeconds(1));
+
+        McpClientException exception = assertThrows(
+                McpClientException.class, () -> client.callTool("get_calculations", Map.of()));
+
+        assertEquals("Runalyze MCP URL must use HTTPS for non-loopback hosts", exception.getMessage());
+        assertFalse(exception.getMessage().contains("secret-token"));
+    }
+
+    @Test
     void turnsUnreachableServerIntoSanitisedClientError() throws Exception {
         int unusedPort;
         try (ServerSocket socket = new ServerSocket(0)) {

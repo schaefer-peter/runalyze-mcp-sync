@@ -122,6 +122,28 @@ class RunalyzeMetricsProviderTest {
     }
 
     @Test
+    void choosesLongestNonNapSleepRecordForTheDay() {
+        CapturingClient client = new CapturingClient(Map.of(
+                "get_sleep_summary", "{\"items\":["
+                        + "{\"date\":\"2026-12-29\",\"duration\":120,\"quality\":60,"
+                        + "\"unit\":\"min\",\"is_nap\":false},"
+                        + "{\"date\":\"2026-12-29\",\"duration\":444,\"quality\":78,"
+                        + "\"unit\":\"min\",\"is_nap\":false},"
+                        + "{\"date\":\"2026-12-29\",\"duration\":600,\"quality\":90,"
+                        + "\"unit\":\"min\",\"is_nap\":true}]}",
+                "get_hrv_trend", "{\"items\":[]}",
+                "get_calculations", "{}",
+                "get_activities", "{\"items\":[]}"));
+        RunalyzeMetricsProvider provider = new RunalyzeMetricsProvider(client, FIXED_CLOCK, BERLIN);
+
+        TrainingMetrics metrics = provider.loadMetrics(DAY);
+
+        assertNotNull(metrics.sleep());
+        assertEquals(7.4, metrics.sleep().durationHours(), 0.0001);
+        assertEquals(78.0, metrics.sleep().qualityScore(), 0.0001);
+    }
+
+    @Test
     void keepsHrvBaselineWhenNoHrvMeasurementExists() {
         CapturingClient client = new CapturingClient(Map.of(
                 "get_sleep_summary", "{\"items\":[]}",
