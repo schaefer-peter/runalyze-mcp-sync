@@ -60,7 +60,8 @@ class DoseAdjustmentOmissionApiTest {
             return Map.of(
                     "coach.readiness.threshold.high", "99",
                     "coach.readiness.threshold.moderate", "90",
-                    "coach.dose-adjustment.low-readiness-action", "omit");
+                    "coach.dose-adjustment.low-readiness-action", "omit",
+                    "coach.locale", "en");
         }
     }
 }

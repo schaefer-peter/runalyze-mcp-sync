@@ -1,5 +1,6 @@
 package dev.schaefer.runalyze.mcp.coach;
 
+import dev.schaefer.runalyze.mcp.config.CoachLanguage;
 import dev.schaefer.runalyze.mcp.config.DoseAdjustmentConfig;
 import dev.schaefer.runalyze.mcp.config.LowReadinessAction;
 import dev.schaefer.runalyze.mcp.config.ReadinessConfig;
@@ -46,7 +47,7 @@ class RecommendationEngineDoseAdjustmentTest {
     void reducesRunningDoseForLowReadinessAndExposesBaselineAndReason() {
         RecommendationEngine engine = new RecommendationEngine(
                 ReadinessConfig.defaults(),
-                WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "running")));
+                WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "running")), CoachLanguage.ENGLISH);
 
         TrainingRecommendation recommendation = engine.recommend(lowMetrics(DAY));
 
@@ -80,7 +81,7 @@ class RecommendationEngineDoseAdjustmentTest {
         RecommendationEngine engine = new RecommendationEngine(
                 ReadinessConfig.defaults(),
                 WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "running")),
-                new DoseAdjustmentConfig(LowReadinessAction.OMIT));
+                new DoseAdjustmentConfig(LowReadinessAction.OMIT), CoachLanguage.ENGLISH);
 
         TrainingRecommendation recommendation = engine.recommend(lowMetrics(DAY));
 
@@ -109,7 +110,7 @@ class RecommendationEngineDoseAdjustmentTest {
         RecommendationEngine engine = new RecommendationEngine(
                 ReadinessConfig.defaults(),
                 WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "running")),
-                new DoseAdjustmentConfig(LowReadinessAction.OMIT));
+                new DoseAdjustmentConfig(LowReadinessAction.OMIT), CoachLanguage.ENGLISH);
 
         for (TrainingMetrics metrics : List.of(moderateMetrics(DAY), highMetrics(DAY))) {
             TrainingRecommendation recommendation = engine.recommend(metrics);
@@ -123,7 +124,7 @@ class RecommendationEngineDoseAdjustmentTest {
                         0.30, 0.35, 0.35, 0.10, 0.10,
                         80, 55, 10.0, 90, 100.0, 4, List.of()),
                 WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "running")),
-                new DoseAdjustmentConfig(LowReadinessAction.OMIT));
+                new DoseAdjustmentConfig(LowReadinessAction.OMIT), CoachLanguage.ENGLISH);
         TrainingRecommendation unknown = unknownEngine.recommend(TrainingMetrics.empty(DAY));
         assertEquals(ReadinessLevel.UNKNOWN, unknown.readiness());
         assertNotNull(unknown.primarySession());
@@ -134,7 +135,7 @@ class RecommendationEngineDoseAdjustmentTest {
     void doseAdjustmentTransparencySurvivesJsonSerializationRoundTrip() {
         RecommendationEngine reduceEngine = new RecommendationEngine(
                 ReadinessConfig.defaults(),
-                WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "running")));
+                WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "running")), CoachLanguage.ENGLISH);
         JsonMapper mapper = new JsonMapper();
 
         String reducedJson = mapper.writeValueAsString(reduceEngine.recommend(lowMetrics(DAY)));
@@ -149,7 +150,7 @@ class RecommendationEngineDoseAdjustmentTest {
         RecommendationEngine omitEngine = new RecommendationEngine(
                 ReadinessConfig.defaults(),
                 WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "running")),
-                new DoseAdjustmentConfig(LowReadinessAction.OMIT));
+                new DoseAdjustmentConfig(LowReadinessAction.OMIT), CoachLanguage.ENGLISH);
         String omittedJson = mapper.writeValueAsString(omitEngine.recommend(lowMetrics(DAY)));
         TrainingRecommendation restoredOmitted =
                 mapper.readValue(omittedJson, TrainingRecommendation.class);
@@ -168,7 +169,7 @@ class RecommendationEngineDoseAdjustmentTest {
                         DayOfWeek.MONDAY, "running",
                         DayOfWeek.TUESDAY, "kettlebell",
                         DayOfWeek.WEDNESDAY, "bodyweight",
-                        DayOfWeek.THURSDAY, "yoga")));
+                        DayOfWeek.THURSDAY, "yoga")), CoachLanguage.ENGLISH);
 
         for (int offset = 0; offset < 4; offset++) {
             LocalDate date = WEEK_START.plusDays(offset);
@@ -193,7 +194,7 @@ class RecommendationEngineDoseAdjustmentTest {
                         DayOfWeek.MONDAY, "running",
                         DayOfWeek.TUESDAY, "kettlebell",
                         DayOfWeek.WEDNESDAY, "bodyweight",
-                        DayOfWeek.THURSDAY, "yoga")));
+                        DayOfWeek.THURSDAY, "yoga")), CoachLanguage.ENGLISH);
 
         SessionSuggestion running = sessionFor(engine, WEEK_START, Sport.RUNNING);
         RunningDose runningBaseline = (RunningDose) running.baselineDose();
@@ -244,7 +245,7 @@ class RecommendationEngineDoseAdjustmentTest {
     void appliesSameDiscreteDoseForDifferentScoresWithinSameReadinessLevel() {
         RecommendationEngine engine = new RecommendationEngine(
                 ReadinessConfig.defaults(),
-                WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "running")));
+                WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "running")), CoachLanguage.ENGLISH);
 
         TrainingRecommendation lowA = engine.recommend(metricsWithRunalyzeReadiness(DAY, 10.0));
         TrainingRecommendation lowB = engine.recommend(metricsWithRunalyzeReadiness(DAY, 50.0));
@@ -266,7 +267,7 @@ class RecommendationEngineDoseAdjustmentTest {
                 new ReadinessConfig(
                         0.30, 0.35, 0.35, 0.10, 0.10,
                         80, 55, 10.0, 90, 100.0, 4, List.of()),
-                WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "running")));
+                WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "running")), CoachLanguage.ENGLISH);
 
         TrainingRecommendation recommendation = engine.recommend(TrainingMetrics.empty(DAY));
 

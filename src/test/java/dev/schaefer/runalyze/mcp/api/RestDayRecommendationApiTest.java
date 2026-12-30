@@ -42,8 +42,8 @@ class RestDayRecommendationApiTest {
                 .body("readiness", equalTo("MODERATE"))
                 .body("readinessScore", equalTo(78))
                 .body("readinessSource", equalTo("APP_FORMULA"))
-                .body("summary", containsString("Rest day"))
-                .body("rationale", hasItem(containsString("Weekly rhythm: rest day on TUESDAY")))
+                .body("summary", containsString("Ruhetag"))
+                .body("rationale", hasItem(containsString("Wochenrhythmus: Ruhetag am Dienstag")))
                 .body("rationale", hasItem(containsString("rMSSD 52 ms")))
                 .body("components", hasSize(5));
     }

@@ -1,5 +1,6 @@
 package dev.schaefer.runalyze.mcp.api;
 
+import dev.schaefer.runalyze.mcp.config.CoachLanguage;
 import dev.schaefer.runalyze.mcp.config.ReadinessConfig;
 import dev.schaefer.runalyze.mcp.config.WeeklyRhythm;
 import dev.schaefer.runalyze.mcp.domain.MetricGroup;
@@ -41,6 +42,9 @@ class DefaultConfigTest {
     @Inject
     WeeklyRhythm weeklyRhythm;
 
+    @Inject
+    CoachLanguage coachLanguage;
+
     @Test
     void startsWithoutOptionalApiKeyOrFixedClock() {
         assertNotNull(ClientProxy.unwrap(client));
@@ -48,6 +52,7 @@ class DefaultConfigTest {
         assertEquals(List.of(MetricGroup.SLEEP, MetricGroup.HRV), readinessConfig.requiredMetrics());
         assertEquals(Optional.of(Sport.KETTLEBELL), weeklyRhythm.sportFor(DayOfWeek.MONDAY));
         assertEquals(Optional.of(Sport.RUNNING), weeklyRhythm.sportFor(DayOfWeek.TUESDAY));
+        assertEquals(CoachLanguage.GERMAN, coachLanguage);
         assertTrue(Math.abs(clock.instant().getEpochSecond() - Instant.now().getEpochSecond()) < 60,
                 () -> "clock=" + clock.instant() + ", now=" + Instant.now());
 
