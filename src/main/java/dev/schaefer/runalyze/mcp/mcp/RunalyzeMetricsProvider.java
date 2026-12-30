@@ -78,7 +78,9 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
         TrainingLoadMetrics load = mapLoad(calculationsRoot, date);
         List<ActivitySummary> activities = mapActivities(activitiesRoot, date);
 
-        return new TrainingMetrics(date, sleep, hrv, load, activities);
+        // The captured get_calculations schema exposes no readiness value, so no
+        // Runalyze-provided readiness score is invented here.
+        return new TrainingMetrics(date, sleep, hrv, load, activities, null);
     }
 
     private JsonNode callTool(String toolName, Map<String, Object> arguments) {

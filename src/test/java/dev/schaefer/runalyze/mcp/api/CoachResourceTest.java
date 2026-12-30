@@ -7,11 +7,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
-import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.notNullValue;
 
 @QuarkusTest
@@ -32,9 +34,21 @@ class CoachResourceTest {
                 .body("date", equalTo("2026-12-29"))
                 .body("readiness", equalTo("MODERATE"))
                 .body("readinessScore", equalTo(76))
+                .body("readinessSource", equalTo("APP_FORMULA"))
                 .body("summary", notNullValue())
                 .body("rationale", hasSize(4))
                 .body("rationale", hasItem(containsString("rMSSD 52 ms")))
+                .body("components", hasSize(3))
+                .body("components[0].component", equalTo("SLEEP"))
+                .body("components[0].score", greaterThan(0.0f))
+                .body("components[0].configuredWeight", equalTo(0.30f))
+                .body("components[0].effectiveWeight", equalTo(0.30f))
+                .body("components[0].assessment", containsString("Sleep"))
+                .body("components[1].component", equalTo("HRV"))
+                .body("components[1].assessment", containsString("rMSSD"))
+                .body("components[2].component", equalTo("TRAINING_LOAD"))
+                .body("components[2].assessment", containsString("TSB"))
+                .body("missingMetrics", empty())
                 .body("sessions", hasSize(3))
                 .body("generatedAt", notNullValue());
     }
