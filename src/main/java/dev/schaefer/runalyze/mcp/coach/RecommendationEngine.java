@@ -27,8 +27,8 @@ import dev.schaefer.runalyze.mcp.domain.TrendAssessment;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
+import java.time.Clock;
 import java.time.DayOfWeek;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -55,12 +55,13 @@ public class RecommendationEngine implements RecommendationGenerator {
     private final WeeklyRhythm weeklyRhythm;
     private final DoseAdjustmentConfig doseAdjustmentConfig;
     private final ScheduleExceptionResolver scheduleExceptionResolver;
+    private final Clock clock;
 
     /**
      * Creates an engine with the provisional default readiness settings and weekly rhythm.
      */
     public RecommendationEngine() {
-        this(DEFAULT_CONFIG, WeeklyRhythm.defaults(), DoseAdjustmentConfig.defaults());
+        this(DEFAULT_CONFIG, WeeklyRhythm.defaults(), DoseAdjustmentConfig.defaults(), Clock.systemUTC());
     }
 
     /**
@@ -69,7 +70,7 @@ public class RecommendationEngine implements RecommendationGenerator {
      * @param config readiness configuration, must not be {@code null}
      */
     public RecommendationEngine(ReadinessConfig config) {
-        this(config, WeeklyRhythm.defaults(), DoseAdjustmentConfig.defaults());
+        this(config, WeeklyRhythm.defaults(), DoseAdjustmentConfig.defaults(), Clock.systemUTC());
     }
 
     /**
@@ -79,7 +80,21 @@ public class RecommendationEngine implements RecommendationGenerator {
      * @param weeklyRhythm hard per-weekday rhythm, must not be {@code null}
      */
     public RecommendationEngine(ReadinessConfig config, WeeklyRhythm weeklyRhythm) {
-        this(config, weeklyRhythm, DoseAdjustmentConfig.defaults());
+        this(config, weeklyRhythm, DoseAdjustmentConfig.defaults(), Clock.systemUTC());
+    }
+
+    /**
+     * Creates an engine with the given validated configuration and system clock.
+     *
+     * @param config              readiness configuration, must not be {@code null}
+     * @param weeklyRhythm        hard per-weekday rhythm, must not be {@code null}
+     * @param doseAdjustmentConfig readiness-driven dose adjustment configuration, must not be {@code null}
+     */
+    public RecommendationEngine(
+            ReadinessConfig config,
+            WeeklyRhythm weeklyRhythm,
+            DoseAdjustmentConfig doseAdjustmentConfig) {
+        this(config, weeklyRhythm, doseAdjustmentConfig, Clock.systemUTC());
     }
 
     /**
@@ -88,16 +103,19 @@ public class RecommendationEngine implements RecommendationGenerator {
      * @param config              readiness configuration, must not be {@code null}
      * @param weeklyRhythm        hard per-weekday rhythm, must not be {@code null}
      * @param doseAdjustmentConfig readiness-driven dose adjustment configuration, must not be {@code null}
+     * @param clock               logical clock used for generation timestamps
      */
     @Inject
     public RecommendationEngine(
             ReadinessConfig config,
             WeeklyRhythm weeklyRhythm,
-            DoseAdjustmentConfig doseAdjustmentConfig) {
+            DoseAdjustmentConfig doseAdjustmentConfig,
+            Clock clock) {
         this.config = config;
         this.weeklyRhythm = weeklyRhythm;
         this.doseAdjustmentConfig = doseAdjustmentConfig;
         this.scheduleExceptionResolver = new ScheduleExceptionResolver(weeklyRhythm);
+        this.clock = clock;
     }
 
     /**
@@ -220,7 +238,7 @@ public class RecommendationEngine implements RecommendationGenerator {
                 plan.omittedSession(),
                 plan.scheduleDeviation(),
                 List.of(),
-                Instant.now());
+                clock.instant());
     }
 
     private TrainingRecommendation recommendFromRunalyze(
@@ -255,7 +273,7 @@ public class RecommendationEngine implements RecommendationGenerator {
                 plan.omittedSession(),
                 plan.scheduleDeviation(),
                 List.of(),
-                Instant.now());
+                clock.instant());
     }
 
     private SessionPlan planSession(
