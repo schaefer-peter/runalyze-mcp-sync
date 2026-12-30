@@ -211,6 +211,11 @@ The configuration can be re-applied or reproduced with `./scripts/setup-branch-p
 
   Each job uploads its reports as a workflow artifact and a final aggregate **build** job fails if
   any of the checks did not succeed.
+- **Docker publish** (`.github/workflows/docker-publish.yml`): on `v*` tags or a manual dispatch
+  from `main`, runs `./gradlew build --no-daemon`, then builds the root `Dockerfile` for
+  `linux/amd64` and pushes `ghcr.io/schaefer-peter/runalyze-mcp-sync` tagged with the git tag,
+  `sha-<commit>`, and `latest` for `main` or stable `v*` tags. Manual dispatches from other branches
+  only run the verification build.
 - **Dependabot** (`.github/dependabot.yml`): checks Gradle dependencies, GitHub Actions and Docker
   base images weekly (Mondays) and groups minor/patch updates.
 - **AI code review** (`.github/workflows/ai-review.yml` and `.github/scripts/ai_review.py`): on
@@ -340,6 +345,9 @@ curl http://localhost:8080/api/health
 # Stop and remove the container
 docker compose down
 ```
+
+To deploy the published image instead of building locally, pull
+`ghcr.io/schaefer-peter/runalyze-mcp-sync:latest` (or a version tag) and point the Compose image at it.
 
 Notes:
 
