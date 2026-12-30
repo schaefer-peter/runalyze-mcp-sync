@@ -10,14 +10,21 @@ import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Orchestrates metric collection and recommendation generation for the current day and
  * persists the latest valid recommendation.
+ *
+ * <p>Publication order is based on the generation start instant plus a monotonic per-coach
+ * sequence, so an older-started generation that finishes later cannot overwrite a newer
+ * result, while manual regeneration at a fixed test clock still replaces the stored result.
  */
 @ApplicationScoped
 public class TrainingCoach {
@@ -29,19 +36,20 @@ public class TrainingCoach {
     private final Clock clock;
     private final ZoneId zoneId;
     private final RecommendationStore recommendationStore;
+    private final ScheduleExceptionStore scheduleExceptionStore;
     private final Object publicationLock = new Object();
-
-    @Inject
-    ScheduleExceptionStore scheduleExceptionStore;
+    private final AtomicLong generationSequence = new AtomicLong();
+    private PublicationOrder lastPublishedOrder;
 
     /**
      * Creates the coach with explicit collaborators.
      *
-     * @param metricsProvider        source of training metrics
+     * @param metricsProvider         source of training metrics
      * @param recommendationGenerator generates the recommendation
-     * @param clock                  logical clock
-     * @param zoneId                 configured IANA timezone
-     * @param recommendationStore    durable latest-recommendation store
+     * @param clock                   logical clock
+     * @param zoneId                  configured IANA timezone
+     * @param recommendationStore     durable latest-recommendation store
+     * @param scheduleExceptionStore durable schedule-exception store
      */
     @Inject
     public TrainingCoach(
@@ -49,12 +57,14 @@ public class TrainingCoach {
             RecommendationGenerator recommendationGenerator,
             Clock clock,
             ZoneId zoneId,
-            RecommendationStore recommendationStore) {
+            RecommendationStore recommendationStore,
+            ScheduleExceptionStore scheduleExceptionStore) {
         this.metricsProvider = metricsProvider;
         this.recommendationGenerator = recommendationGenerator;
         this.clock = clock;
         this.zoneId = zoneId;
         this.recommendationStore = recommendationStore;
+        this.scheduleExceptionStore = scheduleExceptionStore;
     }
 
     /**
@@ -64,21 +74,24 @@ public class TrainingCoach {
      * @return the generated recommendation
      */
     public TrainingRecommendation generateDailyRecommendation() {
-        LocalDate today = clock.instant().atZone(zoneId).toLocalDate();
+        Instant startedAt = clock.instant();
+        long sequence = generationSequence.incrementAndGet();
+        LocalDate today = startedAt.atZone(zoneId).toLocalDate();
         TrainingMetrics metrics = metricsProvider.loadMetrics(today);
         List<ScheduleExceptionEntry> scheduleExceptions = scheduleExceptionStore.loadAll();
-        TrainingRecommendation recommendation =
+        TrainingRecommendation generated =
                 recommendationGenerator.recommend(metrics, scheduleExceptions);
-        persistIfNewest(recommendation);
+        TrainingRecommendation candidate = withGeneratedAt(generated, startedAt);
+        persistIfNewest(candidate, new PublicationOrder(candidate.date(), startedAt, sequence));
         LOG.infof("Daily recommendation for %s: readiness=%s, score=%d, restDay=%s, primarySession=%s",
-                recommendation.date(),
-                recommendation.readiness(),
-                recommendation.readinessScore(),
-                recommendation.restDay(),
-                recommendation.primarySession() == null
+                candidate.date(),
+                candidate.readiness(),
+                candidate.readinessScore(),
+                candidate.restDay(),
+                candidate.primarySession() == null
                         ? "none"
-                        : recommendation.primarySession().sport());
-        return recommendation;
+                        : candidate.primarySession().sport());
+        return candidate;
     }
 
     /**
@@ -90,10 +103,10 @@ public class TrainingCoach {
         return recommendationStore.loadLatest();
     }
 
-    private void persistIfNewest(TrainingRecommendation candidate) {
+    private void persistIfNewest(TrainingRecommendation candidate, PublicationOrder order) {
         synchronized (publicationLock) {
             Optional<TrainingRecommendation> latest = recommendationStore.loadLatest();
-            if (latest.isPresent() && !isNotOlder(candidate, latest.get())) {
+            if (latest.isPresent() && !shouldPublish(candidate, order, latest.get())) {
                 TrainingRecommendation newer = latest.get();
                 LOG.infof("Keeping newer stored recommendation (date=%s, generatedAt=%s); "
                                 + "discarding older result (date=%s, generatedAt=%s)",
@@ -101,11 +114,14 @@ public class TrainingCoach {
                 return;
             }
             recommendationStore.save(candidate);
+            lastPublishedOrder = order;
         }
     }
 
-    private static boolean isNotOlder(
-            TrainingRecommendation candidate, TrainingRecommendation existing) {
+    private boolean shouldPublish(
+            TrainingRecommendation candidate,
+            PublicationOrder order,
+            TrainingRecommendation existing) {
         if (candidate.date() == null) {
             return false;
         }
@@ -122,6 +138,41 @@ public class TrainingCoach {
         if (candidate.generatedAt() == null) {
             return false;
         }
-        return !candidate.generatedAt().isBefore(existing.generatedAt());
+        int timestampComparison = candidate.generatedAt().compareTo(existing.generatedAt());
+        if (timestampComparison != 0) {
+            return timestampComparison > 0;
+        }
+        if (lastPublishedOrder != null && lastPublishedOrder.matches(existing)) {
+            return order.sequence() > lastPublishedOrder.sequence();
+        }
+        return true;
+    }
+
+    private TrainingRecommendation withGeneratedAt(
+            TrainingRecommendation recommendation, Instant generatedAt) {
+        return new TrainingRecommendation(
+                recommendation.date(),
+                recommendation.readiness(),
+                recommendation.readinessScore(),
+                recommendation.readinessSource(),
+                recommendation.restDay(),
+                recommendation.summary(),
+                recommendation.rationale(),
+                recommendation.components(),
+                recommendation.trends(),
+                recommendation.missingMetrics(),
+                recommendation.primarySession(),
+                recommendation.omittedSession(),
+                recommendation.scheduleDeviation(),
+                recommendation.optionalSessions(),
+                generatedAt);
+    }
+
+    private record PublicationOrder(LocalDate date, Instant generatedAt, long sequence) {
+
+        boolean matches(TrainingRecommendation recommendation) {
+            return Objects.equals(date, recommendation.date())
+                    && Objects.equals(generatedAt, recommendation.generatedAt());
+        }
     }
 }

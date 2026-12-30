@@ -68,13 +68,13 @@ class TrainingSchedulerTest {
             requestedDate.set(date);
             return metricsSupplier.get().get();
         };
-        RecommendationEngine engine = new RecommendationEngine(
+        RecommendationEngine engine = TestEngines.engine(
                 ReadinessConfig.defaults(),
                 WeeklyRhythm.defaults(),
                 new DoseAdjustmentConfig(LowReadinessAction.REDUCE),
                 clock);
-        coach = new TrainingCoach(provider, engine, clock, BERLIN, recommendationStore);
-        coach.scheduleExceptionStore = exceptionStore;
+        coach = new TrainingCoach(
+                provider, engine, clock, BERLIN, recommendationStore, exceptionStore);
         scheduler = new TrainingScheduler(coach, clock, BERLIN, CoachScheduleConfig.defaults());
     }
 
@@ -134,6 +134,24 @@ class TrainingSchedulerTest {
         assertEquals(4, providerCalls.get());
         assertEquals(Optional.of(previous), coach.latestRecommendation());
         assertEquals(PREVIOUS_DAY, recommendationStore.loadLatest().orElseThrow().date());
+    }
+
+    @Test
+    void retriesAtConfiguredDeadlineEvenWithSubSecondClockPrecision() {
+        scheduler = new TrainingScheduler(
+                coach,
+                clock,
+                BERLIN,
+                CoachScheduleConfig.parse("0 0 6 * * ?", "08:00", "08:00"));
+        metricsSupplier.set(() -> sleepOnly(DAY));
+        scheduler.runDailySchedule();
+
+        metricsSupplier.set(() -> complete(DAY));
+        clock.advanceTo(berlinInstant(8, 0).plusMillis(500));
+        scheduler.processScheduledRetries();
+
+        assertEquals(2, providerCalls.get());
+        assertEquals(DAY, coach.latestRecommendation().orElseThrow().date());
     }
 
     @Test
@@ -232,13 +250,13 @@ class TrainingSchedulerTest {
                     null,
                     List.of());
         };
-        RecommendationEngine engine = new RecommendationEngine(
+        RecommendationEngine engine = TestEngines.engine(
                 requiredSleepAndLoad,
                 WeeklyRhythm.defaults(),
                 new DoseAdjustmentConfig(LowReadinessAction.REDUCE),
                 clock);
-        TrainingCoach configuredCoach = new TrainingCoach(provider, engine, clock, BERLIN, recommendationStore);
-        configuredCoach.scheduleExceptionStore = exceptionStore;
+        TrainingCoach configuredCoach = new TrainingCoach(
+                provider, engine, clock, BERLIN, recommendationStore, exceptionStore);
         TrainingScheduler configuredScheduler =
                 new TrainingScheduler(configuredCoach, clock, BERLIN, CoachScheduleConfig.defaults());
 

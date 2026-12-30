@@ -5,7 +5,6 @@ import dev.schaefer.runalyze.mcp.domain.ScheduleExceptionEntry;
 import dev.schaefer.runalyze.mcp.domain.Sport;
 import dev.schaefer.runalyze.mcp.mcp.FakeRunalyzeMcpServer;
 import dev.schaefer.runalyze.mcp.storage.JsonScheduleExceptionStore;
-import dev.schaefer.runalyze.mcp.storage.LatestRecommendationStore;
 import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
@@ -16,8 +15,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.time.LocalDate;
 import java.util.Map;
 import java.util.Optional;
@@ -45,19 +42,20 @@ class ScheduleExceptionApiTest {
     private static final String TODAY = "2026-12-29";
     private static final String TOMORROW = "2026-12-30";
     private static final String DAY_AFTER = "2026-12-31";
+    private static final String REST_DAY = "2027-01-01";
 
     @Inject
     CoachDataDirectory dataDirectory;
 
     @BeforeEach
-    void resetState() throws IOException {
+    void resetState() {
         FakeRunalyzeMcpServer.reset();
-        deleteDataFiles();
+        TestDataFiles.deleteAll(dataDirectory);
     }
 
     @AfterEach
-    void cleanUp() throws IOException {
-        deleteDataFiles();
+    void cleanUp() {
+        TestDataFiles.deleteAll(dataDirectory);
     }
 
     @Test
@@ -143,13 +141,13 @@ class ScheduleExceptionApiTest {
         given()
                 .header("Authorization", AUTHORIZATION)
                 .contentType(ContentType.JSON)
-                .body(Map.of("outcome", "MOVE", "targetDate", TOMORROW))
+                .body(Map.of("outcome", "MOVE", "targetDate", REST_DAY))
                 .when().put("/api/coach/exceptions/" + TODAY)
                 .then()
                 .statusCode(200)
                 .body("date", equalTo(TODAY))
                 .body("outcome", equalTo("MOVE"))
-                .body("targetDate", equalTo(TOMORROW))
+                .body("targetDate", equalTo(REST_DAY))
                 .body("sport", nullValue());
 
         given()
@@ -258,12 +256,12 @@ class ScheduleExceptionApiTest {
         given()
                 .header("Authorization", AUTHORIZATION)
                 .contentType(ContentType.JSON)
-                .body(Map.of("outcome", "MOVE", "targetDate", TOMORROW))
+                .body(Map.of("outcome", "MOVE", "targetDate", REST_DAY))
                 .when().put("/api/coach/exceptions/" + TODAY)
                 .then()
                 .statusCode(200)
                 .body("outcome", equalTo("MOVE"))
-                .body("targetDate", equalTo(TOMORROW));
+                .body("targetDate", equalTo(REST_DAY));
 
         given()
                 .header("Authorization", AUTHORIZATION)
@@ -277,18 +275,39 @@ class ScheduleExceptionApiTest {
                 .body("optionalSessions", empty())
                 .body("scheduleDeviation.outcome", equalTo("MOVE"))
                 .body("scheduleDeviation.exceptionDate", equalTo(TODAY))
-                .body("scheduleDeviation.targetDate", equalTo(TOMORROW))
+                .body("scheduleDeviation.targetDate", equalTo(REST_DAY))
                 .body("scheduleDeviation.sourceSport", equalTo("RUNNING"))
                 .body("scheduleDeviation.effectiveSport", nullValue())
-                .body("summary", containsString("moved to " + TOMORROW))
+                .body("summary", containsString("moved to " + REST_DAY))
                 .body("rationale", hasItem(containsString("no catch-up session is planned")));
 
         JsonScheduleExceptionStore restartedStore =
                 new JsonScheduleExceptionStore(dataDirectory);
         assertEquals(Optional.of(ScheduleExceptionEntry.move(
-                        LocalDate.parse(TODAY), LocalDate.parse(TOMORROW))),
+                        LocalDate.parse(TODAY), LocalDate.parse(REST_DAY))),
                 restartedStore.find(LocalDate.parse(TODAY)));
-        assertTrue(restartedStore.find(LocalDate.parse(TOMORROW)).isEmpty());
+        assertTrue(restartedStore.find(LocalDate.parse(REST_DAY)).isEmpty());
+    }
+
+    @Test
+    void moveOntoConfiguredTrainingWeekdayIsRejectedAsContradictory() {
+        given()
+                .header("Authorization", AUTHORIZATION)
+                .contentType(ContentType.JSON)
+                .body(Map.of("outcome", "MOVE", "targetDate", TOMORROW))
+                .when().put("/api/coach/exceptions/" + TODAY)
+                .then()
+                .statusCode(409)
+                .body("code", equalTo("CONTRADICTORY_SCHEDULE_EXCEPTION"))
+                .body("correlationId", not(emptyOrNullString()))
+                .body("message", nullValue());
+
+        given()
+                .header("Authorization", AUTHORIZATION)
+                .when().get("/api/coach/exceptions")
+                .then()
+                .statusCode(200)
+                .body("$", hasSize(0));
     }
 
     @Test
@@ -390,7 +409,7 @@ class ScheduleExceptionApiTest {
         given()
                 .header("Authorization", AUTHORIZATION)
                 .contentType(ContentType.JSON)
-                .body(Map.of("outcome", "MOVE", "targetDate", TOMORROW))
+                .body(Map.of("outcome", "MOVE", "targetDate", REST_DAY))
                 .when().put("/api/coach/exceptions/" + TODAY)
                 .then()
                 .statusCode(200);
@@ -398,7 +417,7 @@ class ScheduleExceptionApiTest {
         given()
                 .header("Authorization", AUTHORIZATION)
                 .contentType(ContentType.JSON)
-                .body(Map.of("outcome", "MOVE", "targetDate", TOMORROW))
+                .body(Map.of("outcome", "MOVE", "targetDate", REST_DAY))
                 .when().put("/api/coach/exceptions/" + DAY_AFTER)
                 .then()
                 .statusCode(409)
@@ -409,7 +428,7 @@ class ScheduleExceptionApiTest {
                 .header("Authorization", AUTHORIZATION)
                 .contentType(ContentType.JSON)
                 .body(Map.of("outcome", "SUBSTITUTE", "sport", "YOGA"))
-                .when().put("/api/coach/exceptions/" + TOMORROW)
+                .when().put("/api/coach/exceptions/" + REST_DAY)
                 .then()
                 .statusCode(409)
                 .body("code", equalTo("CONTRADICTORY_SCHEDULE_EXCEPTION"))
@@ -428,12 +447,10 @@ class ScheduleExceptionApiTest {
 
         @Override
         public Map<String, String> getConfigOverrides() {
-            return Map.of("coach.locale", "en");
+            return Map.of(
+                    "coach.locale", "en",
+                    "coach.weekly-rhythm.friday", "rest");
         }
     }
 
-    private void deleteDataFiles() throws IOException {
-        Files.deleteIfExists(dataDirectory.path().resolve(JsonScheduleExceptionStore.FILE_NAME));
-        Files.deleteIfExists(dataDirectory.path().resolve(LatestRecommendationStore.FILE_NAME));
-    }
 }

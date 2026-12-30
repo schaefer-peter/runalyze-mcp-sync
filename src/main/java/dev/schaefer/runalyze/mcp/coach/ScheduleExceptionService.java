@@ -17,16 +17,26 @@ import java.util.Optional;
  *
  * <p>Exceptions may only deviate a date whose weekly rhythm schedules a session. A move
  * may not collide with another exception, receive two moved sessions, or land on a date
- * that already carries an exception or receives a different moved session.
+ * whose base rhythm configures a training sport (only configured rest-day targets are
+ * allowed) or that already carries an exception or receives a different moved session.
  */
 @ApplicationScoped
 public class ScheduleExceptionService {
 
-    @Inject
-    WeeklyRhythm weeklyRhythm;
+    private final WeeklyRhythm weeklyRhythm;
+    private final ScheduleExceptionStore store;
 
+    /**
+     * Creates the service with explicit collaborators.
+     *
+     * @param weeklyRhythm hard weekly rhythm
+     * @param store        durable schedule exception store
+     */
     @Inject
-    ScheduleExceptionStore store;
+    public ScheduleExceptionService(WeeklyRhythm weeklyRhythm, ScheduleExceptionStore store) {
+        this.weeklyRhythm = weeklyRhythm;
+        this.store = store;
+    }
 
     /**
      * Lists all stored schedule exceptions ordered by date.
@@ -79,6 +89,10 @@ public class ScheduleExceptionService {
 
         if (exception.outcome() == ScheduleExceptionOutcome.MOVE) {
             LocalDate target = exception.targetDate();
+            if (weeklyRhythm.sportFor(target.getDayOfWeek()).isPresent()) {
+                throw new ScheduleExceptionConflictException(
+                        "Move target is a configured training day and cannot displace its sport: " + target);
+            }
             boolean targetHasException = others.stream()
                     .anyMatch(existing -> target.equals(existing.date()));
             boolean targetReceivesMove = others.stream()

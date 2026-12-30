@@ -21,10 +21,16 @@ public class CoachScheduleConfigProducer {
 
     @Inject
     public CoachScheduleConfigProducer(
-            @ConfigProperty(name = "coach.schedule.cron", defaultValue = "0 0 6 * * ?") String cron,
-            @ConfigProperty(name = "coach.schedule.retry-times", defaultValue = "06:30,07:00,07:30")
+            @ConfigProperty(name = "coach.schedule.cron", defaultValue = CoachScheduleConfig.DEFAULT_CRON)
+            String cron,
+            @ConfigProperty(
+                    name = "coach.schedule.retry-times",
+                    defaultValue = CoachScheduleConfig.DEFAULT_RETRY_TIMES)
             String retryTimes,
-            @ConfigProperty(name = "coach.schedule.deadline", defaultValue = "08:00") String deadline) {
+            @ConfigProperty(
+                    name = "coach.schedule.deadline",
+                    defaultValue = CoachScheduleConfig.DEFAULT_DEADLINE)
+            String deadline) {
         this.config = CoachScheduleConfig.parse(cron, retryTimes, deadline);
     }
 

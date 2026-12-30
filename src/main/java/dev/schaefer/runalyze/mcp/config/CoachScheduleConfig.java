@@ -23,6 +23,13 @@ public record CoachScheduleConfig(
         List<LocalTime> retryTimes,
         LocalTime deadline) {
 
+    /** Default daily generation cron expression. */
+    public static final String DEFAULT_CRON = "0 0 6 * * ?";
+    /** Default comma-separated retry times. */
+    public static final String DEFAULT_RETRY_TIMES = "06:30,07:00,07:30";
+    /** Default retry deadline. */
+    public static final String DEFAULT_DEADLINE = "08:00";
+
     public CoachScheduleConfig {
         if (cron == null || cron.isBlank()) {
             throw new IllegalArgumentException("cron must not be blank");
@@ -56,10 +63,7 @@ public record CoachScheduleConfig(
      * @return default schedule configuration
      */
     public static CoachScheduleConfig defaults() {
-        return new CoachScheduleConfig(
-                "0 0 6 * * ?",
-                List.of(LocalTime.of(6, 30), LocalTime.of(7, 0), LocalTime.of(7, 30)),
-                LocalTime.of(8, 0));
+        return parse(DEFAULT_CRON, DEFAULT_RETRY_TIMES, DEFAULT_DEADLINE);
     }
 
     /**

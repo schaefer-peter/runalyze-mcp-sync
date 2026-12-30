@@ -32,7 +32,7 @@ class RecommendationEngineLocalizationTest {
 
     @Test
     void defaultEngineProducesGermanTextWhileApiEnumsRemainEnglish() {
-        RecommendationEngine engine = new RecommendationEngine();
+        RecommendationEngine engine = TestEngines.engine();
 
         TrainingRecommendation recommendation = engine.recommend(moderateMetrics(TUESDAY));
 
@@ -68,10 +68,10 @@ class RecommendationEngineLocalizationTest {
     @Test
     void restDayTextsAreLocalizedInBothLanguages() {
         WeeklyRhythm restTuesday = WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "rest"));
-        RecommendationEngine german = new RecommendationEngine(
+        RecommendationEngine german = TestEngines.engine(
                 ReadinessConfig.defaults(), restTuesday,
                 DoseAdjustmentConfig.defaults(), CoachLanguage.GERMAN);
-        RecommendationEngine english = new RecommendationEngine(
+        RecommendationEngine english = TestEngines.engine(
                 ReadinessConfig.defaults(), restTuesday,
                 DoseAdjustmentConfig.defaults(), CoachLanguage.ENGLISH);
 
@@ -89,16 +89,16 @@ class RecommendationEngineLocalizationTest {
 
     @Test
     void adjustmentReasonsAndOmissionTextsAreLocalizedInBothLanguages() {
-        RecommendationEngine german = new RecommendationEngine(
+        RecommendationEngine german = TestEngines.engine(
                 ReadinessConfig.defaults(), WeeklyRhythm.defaults(),
                 new DoseAdjustmentConfig(LowReadinessAction.REDUCE), CoachLanguage.GERMAN);
-        RecommendationEngine english = new RecommendationEngine(
+        RecommendationEngine english = TestEngines.engine(
                 ReadinessConfig.defaults(), WeeklyRhythm.defaults(),
                 new DoseAdjustmentConfig(LowReadinessAction.REDUCE), CoachLanguage.ENGLISH);
-        RecommendationEngine germanOmit = new RecommendationEngine(
+        RecommendationEngine germanOmit = TestEngines.engine(
                 ReadinessConfig.defaults(), WeeklyRhythm.defaults(),
                 new DoseAdjustmentConfig(LowReadinessAction.OMIT), CoachLanguage.GERMAN);
-        RecommendationEngine englishOmit = new RecommendationEngine(
+        RecommendationEngine englishOmit = TestEngines.engine(
                 ReadinessConfig.defaults(), WeeklyRhythm.defaults(),
                 new DoseAdjustmentConfig(LowReadinessAction.OMIT), CoachLanguage.ENGLISH);
 
@@ -128,7 +128,7 @@ class RecommendationEngineLocalizationTest {
     @Test
     void scheduleExceptionTextsAreLocalizedInBothLanguages() {
         List<ScheduleExceptionEntry> exceptions = List.of(ScheduleExceptionEntry.skip(TUESDAY));
-        RecommendationEngine german = new RecommendationEngine(
+        RecommendationEngine german = TestEngines.engine(
                 ReadinessConfig.defaults(), WeeklyRhythm.defaults(),
                 DoseAdjustmentConfig.defaults(), CoachLanguage.GERMAN);
         RecommendationEngine english = englishEngine();
@@ -146,8 +146,68 @@ class RecommendationEngineLocalizationTest {
     }
 
     @Test
+    void includesLocalizedMedicalDisclaimerInBothLanguages() {
+        RecommendationEngine german = TestEngines.engine();
+        RecommendationEngine english = englishEngine();
+
+        TrainingRecommendation germanRecommendation = german.recommend(moderateMetrics(TUESDAY));
+        TrainingRecommendation englishRecommendation = english.recommend(moderateMetrics(TUESDAY));
+
+        assertTrue(germanRecommendation.rationale().contains(
+                "Diese Trainingsempfehlung ist keine medizinische Beratung."));
+        assertTrue(englishRecommendation.rationale().contains(
+                "This training guidance is not medical advice."));
+    }
+
+    @Test
+    void moveSourceMoveTargetAndSubstituteTextsAreLocalizedInBothLanguages() {
+        LocalDate wednesday = TUESDAY.plusDays(1);
+        WeeklyRhythm rhythmWithRestWednesday = WeeklyRhythm.parse(Map.of(
+                DayOfWeek.TUESDAY, "running",
+                DayOfWeek.WEDNESDAY, "rest"));
+        RecommendationEngine german = TestEngines.engine(
+                ReadinessConfig.defaults(), rhythmWithRestWednesday,
+                DoseAdjustmentConfig.defaults(), CoachLanguage.GERMAN);
+        RecommendationEngine english = TestEngines.engine(
+                ReadinessConfig.defaults(), rhythmWithRestWednesday,
+                DoseAdjustmentConfig.defaults(), CoachLanguage.ENGLISH);
+        List<ScheduleExceptionEntry> move = List.of(
+                ScheduleExceptionEntry.move(TUESDAY, wednesday));
+
+        TrainingRecommendation moveSourceDe = german.recommend(
+                moderateMetrics(TUESDAY), move);
+        TrainingRecommendation moveSourceEn = english.recommend(
+                moderateMetrics(TUESDAY), move);
+        TrainingRecommendation moveTargetDe = german.recommend(
+                moderateMetrics(wednesday), move);
+        TrainingRecommendation moveTargetEn = english.recommend(
+                moderateMetrics(wednesday), move);
+
+        assertEquals("Terminausnahme: Die heutige Laufen-Einheit wird auf 2026-12-30 verschoben; "
+                + "kein Nachholtraining geplant.", moveSourceDe.summary());
+        assertEquals("Schedule exception: today's RUNNING session is moved to 2026-12-30; "
+                + "no catch-up session is planned.", moveSourceEn.summary());
+        assertEquals("Terminausnahme: Die vom 2026-12-29 verschobene Laufen-Einheit ist heute geplant.",
+                moveTargetDe.summary());
+        assertEquals("Schedule exception: RUNNING session moved from 2026-12-29 is scheduled today.",
+                moveTargetEn.summary());
+
+        List<ScheduleExceptionEntry> substitute = List.of(
+                ScheduleExceptionEntry.substitute(TUESDAY, Sport.YOGA));
+        TrainingRecommendation substituteDe = german.recommend(
+                moderateMetrics(TUESDAY), substitute);
+        TrainingRecommendation substituteEn = english.recommend(
+                moderateMetrics(TUESDAY), substitute);
+
+        assertEquals("Terminausnahme: Die heutige Laufen-Einheit wird durch Yoga ersetzt.",
+                substituteDe.summary());
+        assertEquals("Schedule exception: today's RUNNING session is substituted with YOGA.",
+                substituteEn.summary());
+    }
+
+    @Test
     void unsupportedLanguageFallsBackToEnglishText() {
-        RecommendationEngine engine = new RecommendationEngine(
+        RecommendationEngine engine = TestEngines.engine(
                 ReadinessConfig.defaults(), WeeklyRhythm.defaults(),
                 DoseAdjustmentConfig.defaults(),
                 CoachLanguage.resolve("fr"));
@@ -159,7 +219,7 @@ class RecommendationEngineLocalizationTest {
     }
 
     private RecommendationEngine englishEngine() {
-        return new RecommendationEngine(
+        return TestEngines.engine(
                 ReadinessConfig.defaults(), WeeklyRhythm.defaults(),
                 DoseAdjustmentConfig.defaults(), CoachLanguage.ENGLISH);
     }

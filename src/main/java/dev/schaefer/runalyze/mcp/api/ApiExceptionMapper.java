@@ -1,5 +1,6 @@
 package dev.schaefer.runalyze.mcp.api;
 
+import jakarta.inject.Inject;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.ext.ExceptionMapper;
 import jakarta.ws.rs.ext.Provider;
@@ -13,11 +14,15 @@ public class ApiExceptionMapper implements ExceptionMapper<ApiException> {
 
     private static final Logger LOG = Logger.getLogger(ApiExceptionMapper.class);
 
+    private final ApiErrors errors;
+
+    @Inject
+    public ApiExceptionMapper(ApiErrors errors) {
+        this.errors = errors;
+    }
+
     @Override
     public Response toResponse(ApiException exception) {
-        String correlationId = ApiErrors.newCorrelationId();
-        LOG.warnf("API failure [%s] status=%d code=%s",
-                correlationId, exception.status().getStatusCode(), exception.code());
-        return ApiErrors.response(exception.status(), exception.code(), correlationId);
+        return errors.failure(LOG, exception.status(), exception.code(), "cause=ApiException");
     }
 }

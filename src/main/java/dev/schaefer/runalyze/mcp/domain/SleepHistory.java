@@ -29,6 +29,6 @@ public record SleepHistory(
      * @return empty sleep history covering {@code D-7} through {@code D-1}
      */
     public static SleepHistory empty(LocalDate date) {
-        return new SleepHistory(date.minusDays(7), date.minusDays(1), List.of());
+        return new SleepHistory(TrendWindow.start(date), TrendWindow.end(date), List.of());
     }
 }

@@ -27,10 +27,12 @@ public class CoachAuthFilter implements ContainerRequestFilter {
     private static final Logger LOG = Logger.getLogger(CoachAuthFilter.class);
 
     private final CoachApiTokenConfig tokenConfig;
+    private final ApiErrors errors;
 
     @Inject
-    public CoachAuthFilter(CoachApiTokenConfig tokenConfig) {
+    public CoachAuthFilter(CoachApiTokenConfig tokenConfig, ApiErrors errors) {
         this.tokenConfig = tokenConfig;
+        this.errors = errors;
     }
 
     @Override
@@ -39,8 +41,7 @@ public class CoachAuthFilter implements ContainerRequestFilter {
         if (!tokenConfig.authorizes(authorization)) {
             LOG.warnf("Rejected unauthenticated coach request for path /%s",
                     requestContext.getUriInfo().getPath());
-            requestContext.abortWith(
-                    ApiErrors.response(Response.Status.UNAUTHORIZED, "UNAUTHORIZED"));
+            requestContext.abortWith(errors.response(Response.Status.UNAUTHORIZED, "UNAUTHORIZED"));
         }
     }
 }

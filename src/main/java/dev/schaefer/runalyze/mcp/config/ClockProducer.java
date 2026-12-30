@@ -23,6 +23,9 @@ import java.util.Optional;
 @ApplicationScoped
 public class ClockProducer {
 
+    /** Default IANA timezone for logical dates and scheduling. */
+    public static final String DEFAULT_TIMEZONE = "Europe/Berlin";
+
     private static final Logger LOG = Logger.getLogger(ClockProducer.class);
 
     private final ZoneId zoneId;
@@ -30,7 +33,7 @@ public class ClockProducer {
 
     @Inject
     public ClockProducer(
-            @ConfigProperty(name = "coach.timezone", defaultValue = "Europe/Berlin") String timezone,
+            @ConfigProperty(name = "coach.timezone", defaultValue = DEFAULT_TIMEZONE) String timezone,
             @ConfigProperty(name = "coach.clock.fixed-instant") Optional<String> fixedInstant) {
         this.zoneId = ZoneId.of(timezone);
         String instant = fixedInstant.map(String::trim).filter(value -> !value.isEmpty()).orElse(null);

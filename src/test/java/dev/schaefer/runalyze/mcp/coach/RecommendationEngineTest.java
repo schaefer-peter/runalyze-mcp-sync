@@ -35,7 +35,7 @@ class RecommendationEngineTest {
     private static final LocalDate DAY = LocalDate.of(2026, 12, 29);
 
     private final RecommendationEngine engine =
-            new RecommendationEngine(ReadinessConfig.defaults(), CoachLanguage.ENGLISH);
+            TestEngines.engine(ReadinessConfig.defaults(), CoachLanguage.ENGLISH);
 
     @Test
     void recommendsRecoveryWhenReadinessIsLow() {
@@ -103,8 +103,10 @@ class RecommendationEngineTest {
         assertEquals(50, recommendation.readinessScore());
         assertEquals(List.of(MetricGroup.SLEEP, MetricGroup.HRV, MetricGroup.TRAINING_LOAD,
                 MetricGroup.ACTIVITIES), recommendation.missingMetrics());
-        assertEquals(6, recommendation.rationale().size());
+        assertEquals(7, recommendation.rationale().size());
         assertTrue(recommendation.rationale().get(0).contains("No sleep, HRV or training load data"));
+        assertTrue(recommendation.rationale().stream()
+                .anyMatch(reason -> reason.contains("not medical advice")));
         assertTrue(recommendation.rationale().stream()
                 .anyMatch(reason -> reason.contains("Sleep trend unavailable")));
         assertTrue(recommendation.rationale().stream()
@@ -405,10 +407,21 @@ class RecommendationEngineTest {
         assertEquals(ReadinessSource.RUNALYZE, recommendation.readinessSource());
         assertEquals(88, recommendation.readinessScore());
         assertEquals(ReadinessLevel.HIGH, recommendation.readiness());
-        assertTrue(recommendation.components().isEmpty());
+        assertEquals(3, recommendation.components().size());
+        assertEquals(ReadinessComponentType.SLEEP, recommendation.components().get(0).component());
+        assertEquals(ReadinessComponentType.HRV, recommendation.components().get(1).component());
+        assertEquals(ReadinessComponentType.TRAINING_LOAD, recommendation.components().get(2).component());
         assertTrue(recommendation.missingMetrics().isEmpty());
         assertTrue(recommendation.rationale().stream()
+                .anyMatch(reason -> reason.contains("Sleep:")));
+        assertTrue(recommendation.rationale().stream()
+                .anyMatch(reason -> reason.contains("rMSSD")));
+        assertTrue(recommendation.rationale().stream()
                 .anyMatch(reason -> reason.contains("provided by Runalyze")));
+        assertTrue(recommendation.rationale().stream()
+                .anyMatch(reason -> reason.contains("High training stimulus")));
+        assertTrue(recommendation.rationale().stream()
+                .anyMatch(reason -> reason.contains("Sleep trend unavailable")));
     }
 
     @Test
@@ -487,7 +500,7 @@ class RecommendationEngineTest {
     }
 
     private static RecommendationEngine englishEngine(ReadinessConfig config) {
-        return new RecommendationEngine(config, CoachLanguage.ENGLISH);
+        return TestEngines.engine(config, CoachLanguage.ENGLISH);
     }
 
     private ReadinessComponent component(

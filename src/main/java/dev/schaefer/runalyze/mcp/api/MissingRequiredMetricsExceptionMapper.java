@@ -1,6 +1,7 @@
 package dev.schaefer.runalyze.mcp.api;
 
 import dev.schaefer.runalyze.mcp.coach.MissingRequiredMetricsException;
+import jakarta.inject.Inject;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.ext.ExceptionMapper;
 import jakarta.ws.rs.ext.Provider;
@@ -15,12 +16,19 @@ public class MissingRequiredMetricsExceptionMapper
 
     private static final Logger LOG = Logger.getLogger(MissingRequiredMetricsExceptionMapper.class);
 
+    private final ApiErrors errors;
+
+    @Inject
+    public MissingRequiredMetricsExceptionMapper(ApiErrors errors) {
+        this.errors = errors;
+    }
+
     @Override
     public Response toResponse(MissingRequiredMetricsException exception) {
-        String correlationId = ApiErrors.newCorrelationId();
-        LOG.warnf("Recommendation generation rejected due to missing required metrics [%s]: %s",
-                correlationId, exception.missingMetrics());
-        return ApiErrors.response(
-                Response.Status.CONFLICT, "MISSING_REQUIRED_METRICS", correlationId);
+        return errors.failure(
+                LOG,
+                Response.Status.CONFLICT,
+                "MISSING_REQUIRED_METRICS",
+                "missing=" + exception.missingMetrics());
     }
 }

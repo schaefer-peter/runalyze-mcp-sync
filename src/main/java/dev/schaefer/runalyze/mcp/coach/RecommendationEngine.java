@@ -1,9 +1,9 @@
 package dev.schaefer.runalyze.mcp.coach;
 
-import dev.schaefer.runalyze.mcp.config.CoachLanguage;
 import dev.schaefer.runalyze.mcp.config.DoseAdjustmentConfig;
 import dev.schaefer.runalyze.mcp.config.LowReadinessAction;
 import dev.schaefer.runalyze.mcp.config.ReadinessConfig;
+import dev.schaefer.runalyze.mcp.config.RecommendationEngineSettings;
 import dev.schaefer.runalyze.mcp.config.WeeklyRhythm;
 import dev.schaefer.runalyze.mcp.domain.ActivitySummary;
 import dev.schaefer.runalyze.mcp.domain.HrvHistory;
@@ -25,6 +25,7 @@ import dev.schaefer.runalyze.mcp.domain.TrainingLoadMetrics;
 import dev.schaefer.runalyze.mcp.domain.TrainingMetrics;
 import dev.schaefer.runalyze.mcp.domain.TrainingRecommendation;
 import dev.schaefer.runalyze.mcp.domain.TrendAssessment;
+import dev.schaefer.runalyze.mcp.domain.TrendWindow;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
@@ -36,6 +37,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
  * Derives a daily, cross-sport training recommendation from the available metrics.
@@ -48,8 +51,6 @@ import java.util.Objects;
 public class RecommendationEngine implements RecommendationGenerator {
 
     private static final int NEUTRAL_SCORE = 50;
-    private static final int TREND_WINDOW_DAYS = 7;
-    private static final ReadinessConfig DEFAULT_CONFIG = ReadinessConfig.defaults();
 
     private final ReadinessConfig config;
     private final WeeklyRhythm weeklyRhythm;
@@ -59,127 +60,25 @@ public class RecommendationEngine implements RecommendationGenerator {
     private final CoachMessages messages;
 
     /**
-     * Creates an engine with the provisional default readiness settings, weekly rhythm
-     * and default German language.
+     * Creates an engine with the provisional default settings and default German language.
      */
     public RecommendationEngine() {
-        this(DEFAULT_CONFIG, WeeklyRhythm.defaults(), DoseAdjustmentConfig.defaults(),
-                Clock.systemUTC(), CoachLanguage.GERMAN);
+        this(RecommendationEngineSettings.defaults());
     }
 
     /**
-     * Creates an engine with the given validated readiness configuration and default rhythm.
+     * Creates an engine with explicit validated collaborator settings.
      *
-     * @param config readiness configuration, must not be {@code null}
-     */
-    public RecommendationEngine(ReadinessConfig config) {
-        this(config, WeeklyRhythm.defaults(), DoseAdjustmentConfig.defaults(),
-                Clock.systemUTC(), CoachLanguage.GERMAN);
-    }
-
-    /**
-     * Creates an engine with the given validated readiness configuration and language.
-     *
-     * @param config   readiness configuration, must not be {@code null}
-     * @param language language of user-facing recommendation text
-     */
-    public RecommendationEngine(ReadinessConfig config, CoachLanguage language) {
-        this(config, WeeklyRhythm.defaults(), DoseAdjustmentConfig.defaults(),
-                Clock.systemUTC(), language);
-    }
-
-    /**
-     * Creates an engine with the given validated readiness configuration and weekly rhythm.
-     *
-     * @param config       readiness configuration, must not be {@code null}
-     * @param weeklyRhythm hard per-weekday rhythm, must not be {@code null}
-     */
-    public RecommendationEngine(ReadinessConfig config, WeeklyRhythm weeklyRhythm) {
-        this(config, weeklyRhythm, DoseAdjustmentConfig.defaults(),
-                Clock.systemUTC(), CoachLanguage.GERMAN);
-    }
-
-    /**
-     * Creates an engine with the given validated readiness configuration, weekly rhythm
-     * and language.
-     *
-     * @param config       readiness configuration, must not be {@code null}
-     * @param weeklyRhythm hard per-weekday rhythm, must not be {@code null}
-     * @param language     language of user-facing recommendation text
-     */
-    public RecommendationEngine(
-            ReadinessConfig config, WeeklyRhythm weeklyRhythm, CoachLanguage language) {
-        this(config, weeklyRhythm, DoseAdjustmentConfig.defaults(), Clock.systemUTC(), language);
-    }
-
-    /**
-     * Creates an engine with the given validated configuration and system clock.
-     *
-     * @param config              readiness configuration, must not be {@code null}
-     * @param weeklyRhythm        hard per-weekday rhythm, must not be {@code null}
-     * @param doseAdjustmentConfig readiness-driven dose adjustment configuration, must not be {@code null}
-     */
-    public RecommendationEngine(
-            ReadinessConfig config,
-            WeeklyRhythm weeklyRhythm,
-            DoseAdjustmentConfig doseAdjustmentConfig) {
-        this(config, weeklyRhythm, doseAdjustmentConfig, Clock.systemUTC(), CoachLanguage.GERMAN);
-    }
-
-    /**
-     * Creates an engine with the given validated configuration and clock in German.
-     *
-     * @param config              readiness configuration, must not be {@code null}
-     * @param weeklyRhythm        hard per-weekday rhythm, must not be {@code null}
-     * @param doseAdjustmentConfig readiness-driven dose adjustment configuration, must not be {@code null}
-     * @param clock               logical clock used for generation timestamps
-     */
-    public RecommendationEngine(
-            ReadinessConfig config,
-            WeeklyRhythm weeklyRhythm,
-            DoseAdjustmentConfig doseAdjustmentConfig,
-            Clock clock) {
-        this(config, weeklyRhythm, doseAdjustmentConfig, clock, CoachLanguage.GERMAN);
-    }
-
-    /**
-     * Creates an engine with the given validated configuration, language and system clock.
-     *
-     * @param config              readiness configuration, must not be {@code null}
-     * @param weeklyRhythm        hard per-weekday rhythm, must not be {@code null}
-     * @param doseAdjustmentConfig readiness-driven dose adjustment configuration, must not be {@code null}
-     * @param language            language of user-facing recommendation text
-     */
-    public RecommendationEngine(
-            ReadinessConfig config,
-            WeeklyRhythm weeklyRhythm,
-            DoseAdjustmentConfig doseAdjustmentConfig,
-            CoachLanguage language) {
-        this(config, weeklyRhythm, doseAdjustmentConfig, Clock.systemUTC(), language);
-    }
-
-    /**
-     * Creates an engine with the given validated configuration and clock.
-     *
-     * @param config              readiness configuration, must not be {@code null}
-     * @param weeklyRhythm        hard per-weekday rhythm, must not be {@code null}
-     * @param doseAdjustmentConfig readiness-driven dose adjustment configuration, must not be {@code null}
-     * @param clock               logical clock used for generation timestamps
-     * @param language            language of user-facing recommendation text
+     * @param settings engine settings, must not be {@code null}
      */
     @Inject
-    public RecommendationEngine(
-            ReadinessConfig config,
-            WeeklyRhythm weeklyRhythm,
-            DoseAdjustmentConfig doseAdjustmentConfig,
-            Clock clock,
-            CoachLanguage language) {
-        this.config = config;
-        this.weeklyRhythm = weeklyRhythm;
-        this.doseAdjustmentConfig = doseAdjustmentConfig;
-        this.messages = new CoachMessages(language == null ? CoachLanguage.GERMAN : language);
-        this.scheduleExceptionResolver = new ScheduleExceptionResolver(weeklyRhythm, messages);
-        this.clock = clock;
+    public RecommendationEngine(RecommendationEngineSettings settings) {
+        this.config = settings.readinessConfig();
+        this.weeklyRhythm = settings.weeklyRhythm();
+        this.doseAdjustmentConfig = settings.doseAdjustmentConfig();
+        this.messages = new CoachMessages(settings.language());
+        this.scheduleExceptionResolver = new ScheduleExceptionResolver(this.weeklyRhythm, this.messages);
+        this.clock = settings.clock();
     }
 
     /**
@@ -209,7 +108,111 @@ public class RecommendationEngine implements RecommendationGenerator {
 
         List<String> rationale = new ArrayList<>();
         List<ScoredComponent> scoredComponents = new ArrayList<>();
+        scoreMetricComponents(metrics, rationale, scoredComponents);
 
+        TrendResult sleepTrend = assessSleepTrend(metrics);
+        TrendResult hrvTrend = assessHrvTrend(metrics);
+        List<TrendAssessment> trends = List.of(sleepTrend.assessment(), hrvTrend.assessment());
+        List<String> trendRationale = new ArrayList<>();
+        trendRationale.add(sleepTrend.explanation());
+        trendRationale.add(hrvTrend.explanation());
+        addTrendComponent(scoredComponents, sleepTrend);
+        addTrendComponent(scoredComponents, hrvTrend);
+
+        List<MetricGroup> missingMetrics = missingMetrics(metrics, scoredComponents);
+        ScheduleExceptionResolver.Resolution resolution =
+                scheduleExceptionResolver.resolve(date, scheduleExceptions);
+        boolean noSessionDay = resolution.restDay() || resolution.sport() == null;
+        if (!noSessionDay) {
+            List<MetricGroup> missingRequired = config.requiredMetrics().stream()
+                    .filter(missingMetrics::contains)
+                    .toList();
+            if (!missingRequired.isEmpty()) {
+                throw new MissingRequiredMetricsException(missingRequired);
+            }
+        }
+
+        double totalWeight = scoredComponents.stream()
+                .mapToDouble(ScoredComponent::weight)
+                .sum();
+        boolean noMetricData = totalWeight == 0.0;
+        double weightedScore = scoredComponents.stream()
+                .mapToDouble(component -> component.score() * component.weight())
+                .sum();
+        double rawScore = noMetricData ? NEUTRAL_SCORE : weightedScore / totalWeight;
+        rawScore -= recentActivityPenalty(metrics.recentActivities(), date, rationale);
+        int appFormulaScore = (int) Math.round(clamp(rawScore, 0.0, 100.0));
+
+        Double providedReadiness = metrics.runalyzeReadiness();
+        boolean useRunalyze = providedReadiness != null && Double.isFinite(providedReadiness);
+        int score;
+        ReadinessLevel readiness;
+        ReadinessSource readinessSource;
+        if (useRunalyze) {
+            score = (int) Math.round(clamp(providedReadiness, 0.0, 100.0));
+            readiness = classify(false, score);
+            readinessSource = ReadinessSource.RUNALYZE;
+        } else {
+            score = appFormulaScore;
+            readiness = classify(noMetricData, score);
+            readinessSource = ReadinessSource.APP_FORMULA;
+        }
+
+        if (useRunalyze) {
+            rationale.add(messages.format("rationale.runalyzeReadiness", providedReadiness));
+            if (!missingMetrics.isEmpty()) {
+                rationale.add(messages.format(
+                        "rationale.missingOptional", messages.metricGroupLabels(missingMetrics)));
+            }
+        } else if (noMetricData) {
+            rationale.add(messages.text("rationale.noMetrics"));
+        } else if (!missingMetrics.isEmpty()) {
+            rationale.add(messages.format(
+                    "rationale.missingOptional", messages.metricGroupLabels(missingMetrics)));
+        }
+        rationale.addAll(trendRationale);
+
+        List<ReadinessComponent> components = noMetricData
+                ? List.of()
+                : scoredComponents.stream()
+                        .map(component -> new ReadinessComponent(
+                                component.type(),
+                                component.score(),
+                                component.weight(),
+                                component.weight() / totalWeight,
+                                component.assessment()))
+                        .toList();
+
+        SessionPlan plan = planSession(date, readiness, rationale, resolution);
+        rationale.add(messages.text("rationale.disclaimer"));
+
+        return new TrainingRecommendation(
+                date,
+                readiness,
+                score,
+                readinessSource,
+                plan.restDay(),
+                messages.recommendationSummary(
+                        readiness,
+                        plan.restDay(),
+                        plan.primarySession(),
+                        plan.omittedSession(),
+                        plan.scheduleDeviation()),
+                rationale,
+                components,
+                trends,
+                missingMetrics,
+                plan.primarySession(),
+                plan.omittedSession(),
+                plan.scheduleDeviation(),
+                List.of(),
+                clock.instant());
+    }
+
+    private void scoreMetricComponents(
+            TrainingMetrics metrics,
+            List<String> rationale,
+            List<ScoredComponent> scoredComponents) {
         SleepMetrics sleep = metrics.sleep();
         if (sleep != null && (sleep.durationHours() != null || sleep.qualityScore() != null)) {
             ComponentScore score = scoreSleep(sleep, rationale);
@@ -228,151 +231,47 @@ public class RecommendationEngine implements RecommendationGenerator {
         if (load != null && (load.effectiveTsb() != null || load.acwr() != null)) {
             ComponentScore score = scoreLoad(load, rationale);
             scoredComponents.add(new ScoredComponent(
-                    ReadinessComponentType.TRAINING_LOAD, score.score(), config.loadWeight(), score.assessment()));
+                    ReadinessComponentType.TRAINING_LOAD,
+                    score.score(),
+                    config.loadWeight(),
+                    score.assessment()));
         }
-
-        TrendResult sleepTrend = assessSleepTrend(metrics);
-        TrendResult hrvTrend = assessHrvTrend(metrics);
-        List<TrendAssessment> trends = List.of(sleepTrend.assessment(), hrvTrend.assessment());
-        List<String> trendRationale = new ArrayList<>();
-        trendRationale.add(sleepTrend.explanation());
-        trendRationale.add(hrvTrend.explanation());
-        addTrendComponent(scoredComponents, sleepTrend);
-        addTrendComponent(scoredComponents, hrvTrend);
-
-        List<MetricGroup> missingMetrics = missingMetrics(metrics, scoredComponents);
-        List<MetricGroup> missingRequired = config.requiredMetrics().stream()
-                .filter(missingMetrics::contains)
-                .toList();
-        if (!missingRequired.isEmpty()) {
-            throw new MissingRequiredMetricsException(missingRequired);
-        }
-
-        Double providedReadiness = metrics.runalyzeReadiness();
-        if (providedReadiness != null && Double.isFinite(providedReadiness)) {
-            return recommendFromRunalyze(
-                    metrics, providedReadiness, missingMetrics, trends, trendRationale, scheduleExceptions);
-        }
-
-        double totalWeight = scoredComponents.stream()
-                .mapToDouble(ScoredComponent::weight)
-                .sum();
-        boolean noMetricData = totalWeight == 0.0;
-        double weightedScore = scoredComponents.stream()
-                .mapToDouble(component -> component.score() * component.weight())
-                .sum();
-        double rawScore = noMetricData ? NEUTRAL_SCORE : weightedScore / totalWeight;
-        rawScore -= recentActivityPenalty(metrics.recentActivities(), metrics.date(), rationale);
-
-        int score = (int) Math.round(clamp(rawScore, 0.0, 100.0));
-        ReadinessLevel readiness = classify(noMetricData, score);
-
-        if (noMetricData) {
-            rationale.add(messages.text("rationale.noMetrics"));
-        } else if (!missingMetrics.isEmpty()) {
-            rationale.add(messages.format("rationale.missingOptional", missingLabels(missingMetrics)));
-        }
-        rationale.addAll(trendRationale);
-
-        List<ReadinessComponent> components = noMetricData
-                ? List.of()
-                : scoredComponents.stream()
-                        .map(component -> new ReadinessComponent(
-                                component.type(),
-                                component.score(),
-                                component.weight(),
-                                component.weight() / totalWeight,
-                                component.assessment()))
-                        .toList();
-
-        SessionPlan plan = planSession(date, readiness, rationale, scheduleExceptions);
-
-        return new TrainingRecommendation(
-                date,
-                readiness,
-                score,
-                ReadinessSource.APP_FORMULA,
-                plan.restDay(),
-                summaryFor(readiness, plan),
-                rationale,
-                components,
-                trends,
-                missingMetrics,
-                plan.primarySession(),
-                plan.omittedSession(),
-                plan.scheduleDeviation(),
-                List.of(),
-                clock.instant());
-    }
-
-    private TrainingRecommendation recommendFromRunalyze(
-            TrainingMetrics metrics,
-            double providedReadiness,
-            List<MetricGroup> missingMetrics,
-            List<TrendAssessment> trends,
-            List<String> trendRationale,
-            List<ScheduleExceptionEntry> scheduleExceptions) {
-        int score = (int) Math.round(clamp(providedReadiness, 0.0, 100.0));
-        ReadinessLevel readiness = classify(false, score);
-        List<String> rationale = new ArrayList<>();
-        rationale.add(messages.format("rationale.runalyzeReadiness", providedReadiness));
-        if (!missingMetrics.isEmpty()) {
-            rationale.add(messages.format("rationale.missingOptional", missingLabels(missingMetrics)));
-        }
-        rationale.addAll(trendRationale);
-        SessionPlan plan = planSession(metrics.date(), readiness, rationale, scheduleExceptions);
-        return new TrainingRecommendation(
-                metrics.date(),
-                readiness,
-                score,
-                ReadinessSource.RUNALYZE,
-                plan.restDay(),
-                summaryFor(readiness, plan),
-                rationale,
-                List.of(),
-                trends,
-                missingMetrics,
-                plan.primarySession(),
-                plan.omittedSession(),
-                plan.scheduleDeviation(),
-                List.of(),
-                clock.instant());
     }
 
     private SessionPlan planSession(
             LocalDate date,
             ReadinessLevel readiness,
             List<String> rationale,
-            List<ScheduleExceptionEntry> scheduleExceptions) {
+            ScheduleExceptionResolver.Resolution resolution) {
         DayOfWeek day = date.getDayOfWeek();
-        ScheduleExceptionResolver.Resolution resolution =
-                scheduleExceptionResolver.resolve(date, scheduleExceptions);
         if (resolution.restDay()) {
-            rationale.add(messages.format("rationale.weeklyRhythm.restDay", dayLabel(day)));
+            rationale.add(messages.format("rationale.weeklyRhythm.restDay", messages.dayLabel(day)));
             return new SessionPlan(true, null, null, null);
         }
         ScheduleDeviation deviation = resolution.deviation();
         if (resolution.sport() == null) {
             rationale.add(messages.format("rationale.weeklyRhythm.session",
-                    sportLabel(deviation.sourceSport()), dayLabel(day)));
+                    messages.sportLabel(deviation.sourceSport()), messages.dayLabel(day)));
             rationale.add(deviation.explanation());
             return new SessionPlan(false, null, null, deviation);
         }
         Sport sport = resolution.sport();
         SessionSuggestion baseline = DefaultBaseline.templateFor(sport, messages);
         if (deviation == null) {
-            rationale.add(messages.format("rationale.weeklyRhythm.session", sportLabel(sport), dayLabel(day)));
+            rationale.add(messages.format(
+                    "rationale.weeklyRhythm.session", messages.sportLabel(sport), messages.dayLabel(day)));
         } else {
             if (deviation.outcome() == ScheduleExceptionOutcome.SUBSTITUTE) {
                 rationale.add(messages.format("rationale.weeklyRhythm.session",
-                        sportLabel(deviation.sourceSport()), dayLabel(day)));
+                        messages.sportLabel(deviation.sourceSport()), messages.dayLabel(day)));
             }
             rationale.add(deviation.explanation());
         }
         rationale.add(DefaultBaseline.provisionalNotice(messages));
-        if (readiness == ReadinessLevel.LOW
-                && doseAdjustmentConfig.lowReadinessAction() == LowReadinessAction.OMIT) {
-            SessionOmission omission = ReadinessDoseAdjuster.omitForLowReadiness(baseline, messages);
+        boolean omit = (readiness == ReadinessLevel.LOW || readiness == ReadinessLevel.UNKNOWN)
+                && doseAdjustmentConfig.lowReadinessAction() == LowReadinessAction.OMIT;
+        if (omit) {
+            SessionOmission omission = ReadinessDoseAdjuster.omitForReadiness(baseline, readiness, messages);
             omission.adjustmentReasons().stream()
                     .map(reason -> reason.explanation())
                     .forEach(rationale::add);
@@ -392,121 +291,121 @@ public class RecommendationEngine implements RecommendationGenerator {
     }
 
     private TrendResult assessSleepTrend(TrainingMetrics metrics) {
-        LocalDate today = metrics.date();
-        if (today == null) {
-            return unavailableTrend(
-                    ReadinessComponentType.SLEEP_TREND, 0,
-                    messages.text("rationale.sleepTrend.unavailable.referenceDate"));
-        }
-        LocalDate windowStart = today.minusDays(TREND_WINDOW_DAYS);
-        LocalDate windowEnd = today.minusDays(1);
-        Map<LocalDate, SleepMetrics> validNights = new LinkedHashMap<>();
         SleepHistory history = metrics.sleepHistory();
-        if (history != null) {
-            for (SleepMetrics night : history.nights()) {
-                if (night == null || night.date() == null) {
-                    continue;
-                }
-                if (night.date().isBefore(windowStart) || night.date().isAfter(windowEnd)) {
-                    continue;
-                }
-                if (night.durationHours() == null && night.qualityScore() == null) {
-                    continue;
-                }
-                validNights.putIfAbsent(night.date(), night);
-            }
-        }
-        int validDays = validNights.size();
-        if (validDays < config.trendMinValidDays()) {
-            String explanation = messages.format(
-                    "rationale.sleepTrend.unavailable.coverage",
-                    validDays, TREND_WINDOW_DAYS, config.trendMinValidDays());
-            return unavailableTrend(ReadinessComponentType.SLEEP_TREND, validDays, explanation);
-        }
-        double averageScore = validNights.values().stream()
-                .mapToDouble(this::sleepScore)
-                .average()
-                .orElse(0.0);
-        String explanation = messages.format(
-                "rationale.sleepTrend.available",
-                validDays, TREND_WINDOW_DAYS, averageScore, sleepTrendTendency(averageScore));
-        TrendAssessment assessment = new TrendAssessment(
+        List<SleepMetrics> nights = history == null ? List.of() : history.nights();
+        return assessTrend(
+                metrics.date(),
                 ReadinessComponentType.SLEEP_TREND,
-                true,
-                validDays,
-                TREND_WINDOW_DAYS,
-                config.trendMinValidDays(),
-                explanation);
-        ScoredComponent component = new ScoredComponent(
-                ReadinessComponentType.SLEEP_TREND,
-                averageScore,
+                "rationale.sleepTrend",
+                nights,
+                SleepMetrics::date,
+                night -> night.durationHours() != null || night.qualityScore() != null,
                 config.sleepTrendWeight(),
-                explanation);
-        return new TrendResult(assessment, component, explanation);
+                validDays -> {
+                    double averageScore = validDays.values().stream()
+                            .mapToDouble(this::sleepScore)
+                            .average()
+                            .orElse(0.0);
+                    String explanation = messages.format(
+                            "rationale.sleepTrend.available",
+                            validDays.size(),
+                            TrendWindow.DAYS,
+                            averageScore,
+                            sleepTrendTendency(averageScore));
+                    return new TrendValue(true, averageScore, explanation);
+                });
     }
 
     private TrendResult assessHrvTrend(TrainingMetrics metrics) {
-        LocalDate today = metrics.date();
+        HrvHistory history = metrics.hrvHistory();
+        List<HrvMetrics> measurements = history == null ? List.of() : history.measurements();
+        return assessTrend(
+                metrics.date(),
+                ReadinessComponentType.HRV_TREND,
+                "rationale.hrvTrend",
+                measurements,
+                HrvMetrics::date,
+                measurement -> measurement.rmssdMs() != null && Double.isFinite(measurement.rmssdMs()),
+                config.hrvTrendWeight(),
+                validDays -> {
+                    Double baseline = hrvBaseline(history, metrics.hrv());
+                    if (baseline == null) {
+                        String explanation = messages.format(
+                                "rationale.hrvTrend.unavailable.baseline",
+                                validDays.size(),
+                                TrendWindow.DAYS);
+                        return new TrendValue(false, 0.0, explanation);
+                    }
+                    double averageRmssd = validDays.values().stream()
+                            .mapToDouble(HrvMetrics::rmssdMs)
+                            .average()
+                            .orElse(0.0);
+                    double ratio = averageRmssd / baseline;
+                    HrvRatio rated = rateHrvRatio(ratio);
+                    String explanation = messages.format(
+                            "rationale.hrvTrend.available",
+                            validDays.size(),
+                            TrendWindow.DAYS,
+                            averageRmssd,
+                            baseline,
+                            ratio,
+                            rated.assessment());
+                    return new TrendValue(true, rated.score(), explanation);
+                });
+    }
+
+    private <T> TrendResult assessTrend(
+            LocalDate today,
+            ReadinessComponentType type,
+            String messagePrefix,
+            List<T> records,
+            Function<T, LocalDate> dateOf,
+            Predicate<T> isValid,
+            double weight,
+            Function<Map<LocalDate, T>, TrendValue> evaluator) {
         if (today == null) {
             return unavailableTrend(
-                    ReadinessComponentType.HRV_TREND, 0,
-                    messages.text("rationale.hrvTrend.unavailable.referenceDate"));
+                    type, 0, messages.text(messagePrefix + ".unavailable.referenceDate"));
         }
-        LocalDate windowStart = today.minusDays(TREND_WINDOW_DAYS);
-        LocalDate windowEnd = today.minusDays(1);
-        Map<LocalDate, HrvMetrics> validDays = new LinkedHashMap<>();
-        HrvHistory history = metrics.hrvHistory();
-        if (history != null) {
-            for (HrvMetrics measurement : history.measurements()) {
-                if (measurement == null || measurement.date() == null) {
-                    continue;
-                }
-                if (measurement.date().isBefore(windowStart)
-                        || measurement.date().isAfter(windowEnd)) {
-                    continue;
-                }
-                if (measurement.rmssdMs() == null || !Double.isFinite(measurement.rmssdMs())) {
-                    continue;
-                }
-                validDays.putIfAbsent(measurement.date(), measurement);
+        LocalDate windowStart = TrendWindow.start(today);
+        LocalDate windowEnd = TrendWindow.end(today);
+        Map<LocalDate, T> validDays = new LinkedHashMap<>();
+        for (T record : records) {
+            if (record == null) {
+                continue;
             }
+            LocalDate recordDate = dateOf.apply(record);
+            if (recordDate == null
+                    || recordDate.isBefore(windowStart)
+                    || recordDate.isAfter(windowEnd)
+                    || !isValid.test(record)) {
+                continue;
+            }
+            validDays.putIfAbsent(recordDate, record);
         }
         int validCount = validDays.size();
         if (validCount < config.trendMinValidDays()) {
             String explanation = messages.format(
-                    "rationale.hrvTrend.unavailable.coverage",
-                    validCount, TREND_WINDOW_DAYS, config.trendMinValidDays());
-            return unavailableTrend(ReadinessComponentType.HRV_TREND, validCount, explanation);
+                    messagePrefix + ".unavailable.coverage",
+                    validCount,
+                    TrendWindow.DAYS,
+                    config.trendMinValidDays());
+            return unavailableTrend(type, validCount, explanation);
         }
-        Double baseline = hrvBaseline(history, metrics.hrv());
-        if (baseline == null) {
-            String explanation = messages.format(
-                    "rationale.hrvTrend.unavailable.baseline",
-                    validCount, TREND_WINDOW_DAYS);
-            return unavailableTrend(ReadinessComponentType.HRV_TREND, validCount, explanation);
+        TrendValue value = evaluator.apply(validDays);
+        if (!value.available()) {
+            return unavailableTrend(type, validCount, value.explanation());
         }
-        double averageRmssd = validDays.values().stream()
-                .mapToDouble(HrvMetrics::rmssdMs)
-                .average()
-                .orElse(0.0);
-        double ratio = averageRmssd / baseline;
-        HrvRatio rated = rateHrvRatio(ratio);
-        String explanation = messages.format(
-                "rationale.hrvTrend.available",
-                validCount, TREND_WINDOW_DAYS, averageRmssd, baseline, ratio, rated.assessment());
         TrendAssessment assessment = new TrendAssessment(
-                ReadinessComponentType.HRV_TREND,
+                type,
                 true,
                 validCount,
-                TREND_WINDOW_DAYS,
+                TrendWindow.DAYS,
                 config.trendMinValidDays(),
-                explanation);
+                value.explanation());
         ScoredComponent component = new ScoredComponent(
-                ReadinessComponentType.HRV_TREND,
-                rated.score(),
-                config.hrvTrendWeight(),
-                explanation);
-        return new TrendResult(assessment, component, explanation);
+                type, value.score(), weight, value.explanation());
+        return new TrendResult(assessment, component, value.explanation());
     }
 
     private Double hrvBaseline(HrvHistory history, HrvMetrics todayHrv) {
@@ -527,7 +426,7 @@ public class RecommendationEngine implements RecommendationGenerator {
                 type,
                 false,
                 validDays,
-                TREND_WINDOW_DAYS,
+                TrendWindow.DAYS,
                 config.trendMinValidDays(),
                 explanation);
         return new TrendResult(assessment, null, explanation);
@@ -559,21 +458,6 @@ public class RecommendationEngine implements RecommendationGenerator {
             missing.add(MetricGroup.ACTIVITIES);
         }
         return List.copyOf(missing);
-    }
-
-    private String missingLabels(List<MetricGroup> missing) {
-        return missing.stream()
-                .map(group -> messages.text("metricGroup." + group.name()))
-                .reduce((left, right) -> left + ", " + right)
-                .orElse("");
-    }
-
-    private String sportLabel(Sport sport) {
-        return messages.text("sport." + sport.name());
-    }
-
-    private String dayLabel(DayOfWeek day) {
-        return messages.text("day." + day.name());
     }
 
     private ComponentScore scoreSleep(SleepMetrics sleep, List<String> rationale) {
@@ -766,40 +650,6 @@ public class RecommendationEngine implements RecommendationGenerator {
         return ReadinessLevel.LOW;
     }
 
-    private String summaryFor(ReadinessLevel readiness, SessionPlan plan) {
-        if (plan.restDay()) {
-            return messages.text("summary.restDay");
-        }
-        ScheduleDeviation deviation = plan.scheduleDeviation();
-        if (plan.omittedSession() != null) {
-            String sport = sportLabel(plan.omittedSession().sport());
-            if (deviation != null) {
-                return messages.format("summary.session.omitted.scheduleException", sport);
-            }
-            return messages.format("summary.session.omitted.lowReadiness", sport);
-        }
-        if (plan.primarySession() == null && deviation != null) {
-            if (deviation.outcome() == ScheduleExceptionOutcome.MOVE) {
-                return messages.format(
-                        "summary.exception.moveSource",
-                        sportLabel(deviation.sourceSport()), deviation.targetDate());
-            }
-            return messages.format("summary.exception.skip", sportLabel(deviation.sourceSport()));
-        }
-        if (deviation != null && deviation.outcome() == ScheduleExceptionOutcome.SUBSTITUTE) {
-            return messages.format(
-                    "summary.exception.substitute",
-                    sportLabel(deviation.sourceSport()),
-                    sportLabel(deviation.effectiveSport()));
-        }
-        if (deviation != null && deviation.outcome() == ScheduleExceptionOutcome.MOVE) {
-            return messages.format(
-                    "summary.exception.moveTarget",
-                    sportLabel(deviation.sourceSport()), deviation.exceptionDate());
-        }
-        return messages.text("summary.readiness." + readiness.name());
-    }
-
     private double clamp(double value, double min, double max) {
         return Math.max(min, Math.min(max, value));
     }
@@ -808,6 +658,9 @@ public class RecommendationEngine implements RecommendationGenerator {
     }
 
     private record HrvRatio(double score, String assessment) {
+    }
+
+    private record TrendValue(boolean available, double score, String explanation) {
     }
 
     private record TrendResult(

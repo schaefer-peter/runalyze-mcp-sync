@@ -18,7 +18,6 @@ import jakarta.inject.Inject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.io.IOException;
 import java.nio.file.Files;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -26,8 +25,10 @@ import java.util.List;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.empty;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.emptyOrNullString;
 import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
@@ -46,9 +47,9 @@ class CoachAuthAndLatestApiTest {
     CoachDataDirectory dataDirectory;
 
     @BeforeEach
-    void resetState() throws IOException {
+    void resetState() {
         FakeRunalyzeMcpServer.reset();
-        Files.deleteIfExists(dataDirectory.path().resolve(LatestRecommendationStore.FILE_NAME));
+        TestDataFiles.deleteAll(dataDirectory);
     }
 
     @Test
@@ -128,6 +129,7 @@ class CoachAuthAndLatestApiTest {
                 .body("date", equalTo("2026-12-29"))
                 .body("readiness", equalTo("MODERATE"))
                 .body("readinessScore", equalTo(78))
+                .body("rationale", hasItem(containsString("keine medizinische Beratung")))
                 .body("readinessSource", equalTo("APP_FORMULA"))
                 .body("primarySession.sport", equalTo("RUNNING"))
                 .body("primarySession.dose.doseType", equalTo("RUNNING"))

@@ -10,6 +10,9 @@ import java.util.Objects;
  */
 public record CoachDataDirectory(Path path) {
 
+    /** Default configured data directory. */
+    public static final String DEFAULT_RAW = "./data";
+
     public CoachDataDirectory {
         Objects.requireNonNull(path, "path must not be null");
         path = path.toAbsolutePath().normalize();

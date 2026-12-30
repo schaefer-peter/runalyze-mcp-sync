@@ -1,9 +1,9 @@
 package dev.schaefer.runalyze.mcp.config;
 
-import java.util.Locale;
+import dev.schaefer.runalyze.mcp.domain.EnumParsing;
 
 /**
- * Discrete action applied to the configured session when readiness is low.
+ * Discrete action applied to the configured session when readiness is low or unknown.
  */
 public enum LowReadinessAction {
     REDUCE,
@@ -17,15 +17,7 @@ public enum LowReadinessAction {
      * @throws IllegalArgumentException if the value is not a known action
      */
     public static LowReadinessAction parse(String rawValue) {
-        if (rawValue == null) {
-            throw new IllegalArgumentException("low-readiness action must not be null");
-        }
-        String normalized = rawValue.trim().toUpperCase(Locale.ROOT);
-        try {
-            return LowReadinessAction.valueOf(normalized);
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException(
-                    "Unknown low-readiness dose action '" + rawValue + "' (expected reduce or omit)", e);
-        }
+        return EnumParsing.parse(
+                LowReadinessAction.class, rawValue, "low-readiness dose action (expected reduce or omit)");
     }
 }

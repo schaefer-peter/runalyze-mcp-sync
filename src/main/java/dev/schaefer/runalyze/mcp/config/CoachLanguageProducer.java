@@ -19,7 +19,7 @@ public class CoachLanguageProducer {
 
     @Inject
     public CoachLanguageProducer(
-            @ConfigProperty(name = "coach.locale", defaultValue = "de") String locale) {
+            @ConfigProperty(name = "coach.locale", defaultValue = CoachLanguage.DEFAULT_TAG) String locale) {
         this.language = CoachLanguage.resolve(locale);
     }
 

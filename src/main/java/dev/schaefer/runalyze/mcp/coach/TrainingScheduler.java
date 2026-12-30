@@ -1,6 +1,7 @@
 package dev.schaefer.runalyze.mcp.coach;
 
 import dev.schaefer.runalyze.mcp.config.CoachScheduleConfig;
+import dev.schaefer.runalyze.mcp.domain.MetricGroup;
 import dev.schaefer.runalyze.mcp.domain.TrainingRecommendation;
 import io.quarkus.scheduler.Scheduled;
 import io.quarkus.scheduler.Scheduled.ConcurrentExecution;
@@ -14,6 +15,8 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
 
 /**
  * Runs the daily recommendation generation on a configurable cron schedule and retries
@@ -28,6 +31,11 @@ import java.time.ZonedDateTime;
 @ApplicationScoped
 public class TrainingScheduler {
 
+    /** Machine-readable failure code when required metric groups are missing. */
+    public static final String FAILURE_MISSING_REQUIRED_METRICS = "MISSING_REQUIRED_METRICS";
+    /** Machine-readable failure code for non-missing-data runtime failures. */
+    public static final String FAILURE_GENERATION_FAILED = "GENERATION_FAILED";
+
     private static final Logger LOG = Logger.getLogger(TrainingScheduler.class);
 
     private final TrainingCoach coach;
@@ -35,8 +43,12 @@ public class TrainingScheduler {
     private final ZoneId zoneId;
     private final CoachScheduleConfig schedule;
 
+    private SchedulerState state = SchedulerState.IDLE;
     private LocalDate pendingRetryDate;
+    private LocalDate deadlineExceededDate;
     private Instant lastAttemptAt;
+    private String lastFailureCode;
+    private List<MetricGroup> missingRequiredMetrics = List.of();
 
     /**
      * Creates the scheduler with explicit collaborators.
@@ -91,18 +103,29 @@ public class TrainingScheduler {
      */
     public synchronized void runDailySchedule() {
         Instant now = clock.instant();
-        LocalDate today = now.atZone(zoneId).toLocalDate();
+        ZonedDateTime localNow = now.atZone(zoneId);
+        LocalDate today = localNow.toLocalDate();
         lastAttemptAt = now;
         try {
             TrainingRecommendation recommendation = coach.generateDailyRecommendation();
-            pendingRetryDate = null;
+            markPublished();
             LOG.infof("Scheduled recommendation for %s: %s", today, recommendation.summary());
         } catch (MissingRequiredMetricsException e) {
-            pendingRetryDate = today;
-            LOG.warnf("Scheduled recommendation for %s is missing required metrics %s; retrying until %s",
-                    today, e.missingMetrics(), schedule.deadline());
+            lastFailureCode = FAILURE_MISSING_REQUIRED_METRICS;
+            missingRequiredMetrics = e.missingMetrics();
+            if (isAtOrAfterDeadline(localNow)) {
+                markDeadlineExceeded(today);
+                LOG.warnf("Scheduled recommendation for %s failed at deadline %s with missing required metrics %s",
+                        today, schedule.deadline(), e.missingMetrics());
+            } else {
+                pendingRetryDate = today;
+                state = SchedulerState.PENDING_RETRY;
+                deadlineExceededDate = null;
+                LOG.warnf("Scheduled recommendation for %s is missing required metrics %s; retrying until %s",
+                        today, e.missingMetrics(), schedule.deadline());
+            }
         } catch (RuntimeException e) {
-            pendingRetryDate = null;
+            markFailed();
             LOG.error("Scheduled daily recommendation failed", e);
         }
     }
@@ -124,13 +147,13 @@ public class TrainingScheduler {
         if (!pendingRetryDate.equals(today)) {
             LOG.warnf("Scheduled recommendation for %s was not published before deadline %s",
                     pendingRetryDate, schedule.deadline());
-            pendingRetryDate = null;
+            markDeadlineExceeded(pendingRetryDate);
             return;
         }
-        if (localNow.toLocalTime().isAfter(schedule.deadline())) {
+        if (isAfterDeadline(localNow)) {
             LOG.warnf("Scheduled recommendation for %s not published: deadline %s passed with missing required metrics",
                     today, schedule.deadline());
-            pendingRetryDate = null;
+            markDeadlineExceeded(today);
             return;
         }
         if (!hasDueRetry(today, now)) {
@@ -139,15 +162,76 @@ public class TrainingScheduler {
         lastAttemptAt = now;
         try {
             TrainingRecommendation recommendation = coach.generateDailyRecommendation();
-            pendingRetryDate = null;
+            markPublished();
             LOG.infof("Scheduled recommendation retried for %s: %s", today, recommendation.summary());
         } catch (MissingRequiredMetricsException e) {
-            LOG.warnf("Scheduled retry for %s still missing required metrics %s", today, e.missingMetrics());
+            lastFailureCode = FAILURE_MISSING_REQUIRED_METRICS;
+            missingRequiredMetrics = e.missingMetrics();
+            if (isAtOrAfterDeadline(localNow)) {
+                markDeadlineExceeded(today);
+                LOG.warnf("Scheduled retry for %s failed at deadline %s with missing required metrics %s",
+                        today, schedule.deadline(), e.missingMetrics());
+            } else {
+                state = SchedulerState.PENDING_RETRY;
+                LOG.warnf("Scheduled retry for %s still missing required metrics %s", today, e.missingMetrics());
+            }
         } catch (RuntimeException e) {
-            pendingRetryDate = null;
+            markFailed();
             LOG.errorf(e, "Scheduled retry failed for %s; stopping retries because required metrics "
                     + "were not the only failure", today);
         }
+    }
+
+    /**
+     * Returns a snapshot of the sanitised scheduler state and last outcome.
+     *
+     * @return scheduler status snapshot
+     */
+    public synchronized SchedulerStatus status() {
+        return new SchedulerStatus(
+                state,
+                pendingRetryDate,
+                nextRetryAt(),
+                deadlineExceededDate,
+                lastAttemptAt,
+                lastFailureCode,
+                missingRequiredMetrics,
+                schedule.deadline());
+    }
+
+    private void markPublished() {
+        state = SchedulerState.PUBLISHED;
+        pendingRetryDate = null;
+        deadlineExceededDate = null;
+        lastFailureCode = null;
+        missingRequiredMetrics = List.of();
+    }
+
+    private void markFailed() {
+        state = SchedulerState.FAILED;
+        pendingRetryDate = null;
+        deadlineExceededDate = null;
+        lastFailureCode = FAILURE_GENERATION_FAILED;
+        missingRequiredMetrics = List.of();
+    }
+
+    private void markDeadlineExceeded(LocalDate date) {
+        state = SchedulerState.DEADLINE_EXCEEDED;
+        deadlineExceededDate = date;
+        pendingRetryDate = null;
+    }
+
+    private Instant nextRetryAt() {
+        if (pendingRetryDate == null) {
+            return null;
+        }
+        for (LocalTime retryTime : schedule.retryTimes()) {
+            Instant candidate = pendingRetryDate.atTime(retryTime).atZone(zoneId).toInstant();
+            if (lastAttemptAt == null || candidate.isAfter(lastAttemptAt)) {
+                return candidate;
+            }
+        }
+        return null;
     }
 
     private boolean hasDueRetry(LocalDate date, Instant now) {
@@ -159,5 +243,19 @@ public class TrainingScheduler {
             }
         }
         return false;
+    }
+
+    private boolean isAfterDeadline(ZonedDateTime localNow) {
+        return localNow.toLocalTime().truncatedTo(ChronoUnit.MINUTES)
+                .isAfter(deadlineAtMinutePrecision());
+    }
+
+    private boolean isAtOrAfterDeadline(ZonedDateTime localNow) {
+        return !localNow.toLocalTime().truncatedTo(ChronoUnit.MINUTES)
+                .isBefore(deadlineAtMinutePrecision());
+    }
+
+    private LocalTime deadlineAtMinutePrecision() {
+        return schedule.deadline().truncatedTo(ChronoUnit.MINUTES);
     }
 }

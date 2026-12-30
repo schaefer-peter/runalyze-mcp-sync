@@ -11,7 +11,6 @@ import dev.schaefer.runalyze.mcp.domain.RunningWorkoutType;
 import dev.schaefer.runalyze.mcp.domain.SessionDose;
 import dev.schaefer.runalyze.mcp.domain.SessionOmission;
 import dev.schaefer.runalyze.mcp.domain.SessionSuggestion;
-import dev.schaefer.runalyze.mcp.domain.Sport;
 import dev.schaefer.runalyze.mcp.domain.YogaDose;
 import dev.schaefer.runalyze.mcp.domain.YogaFocus;
 
@@ -53,21 +52,28 @@ final class ReadinessDoseAdjuster {
     }
 
     /**
-     * Returns an omission record for a configured session omitted due to low readiness.
+     * Returns an omission record for a configured session omitted due to low or unknown readiness.
      *
-     * @param baseline unadjusted baseline session
-     * @param messages message resolver
+     * @param baseline  unadjusted baseline session
+     * @param readiness low or unknown readiness level
+     * @param messages  message resolver
      * @return omission transparency record with baseline dose and structured reason
      */
-    static SessionOmission omitForLowReadiness(
-            SessionSuggestion baseline, CoachMessages messages) {
+    static SessionOmission omitForReadiness(
+            SessionSuggestion baseline, ReadinessLevel readiness, CoachMessages messages) {
         Objects.requireNonNull(messages, "messages must not be null");
+        Objects.requireNonNull(readiness, "readiness must not be null");
+        AdjustmentReasonCode code = switch (readiness) {
+            case LOW -> AdjustmentReasonCode.LOW_READINESS_OMITTED_SESSION;
+            case UNKNOWN -> AdjustmentReasonCode.UNKNOWN_READINESS_OMITTED_SESSION;
+            case MODERATE, HIGH -> throw new IllegalArgumentException(
+                    "Only low or unknown readiness may omit a session");
+        };
         SessionDose baselineDose = baseline.baselineDose();
-        AdjustmentReasonCode code = AdjustmentReasonCode.LOW_READINESS_OMITTED_SESSION;
         String explanation = messages.format(
                 "adjustment.omitted." + code.name(),
-                sportLabel(baseline.sport(), messages),
-                describe(baselineDose, messages));
+                messages.sportLabel(baseline.sport()),
+                messages.describeDose(baselineDose));
         AdjustmentReason reason = new AdjustmentReason(code, explanation);
         return new SessionOmission(baseline.sport(), baselineDose, List.of(reason));
     }
@@ -81,9 +87,9 @@ final class ReadinessDoseAdjuster {
         }
         String explanation = messages.format(
                 "adjustment.reduced." + code.name(),
-                sportLabel(baseline.sport(), messages),
-                describe(baselineDose, messages),
-                describe(adjustedDose, messages));
+                messages.sportLabel(baseline.sport()),
+                messages.describeDose(baselineDose),
+                messages.describeDose(adjustedDose));
         AdjustmentReason reason = new AdjustmentReason(code, explanation);
         return new SessionSuggestion(
                 baseline.sport(),
@@ -119,48 +125,5 @@ final class ReadinessDoseAdjuster {
 
     private static Intensity lowerIntensity(Intensity baseline, Intensity maximum) {
         return baseline.ordinal() <= maximum.ordinal() ? baseline : maximum;
-    }
-
-    private static String sportLabel(Sport sport, CoachMessages messages) {
-        return messages.text("sport." + sport.name());
-    }
-
-    private static String describe(SessionDose dose, CoachMessages messages) {
-        return switch (dose) {
-            case RunningDose running -> messages.format(
-                    "dose.RUNNING",
-                    running.durationMinutes(),
-                    intensityLabel(running.intensity(), messages),
-                    workoutTypeLabel(running.workoutType(), messages));
-            case KettlebellDose kettlebell -> messages.format(
-                    "dose.KETTLEBELL",
-                    kettlebell.durationMinutes(),
-                    intensityLabel(kettlebell.intensity(), messages),
-                    kettlebell.rounds(),
-                    kettlebell.workSecondsPerRound());
-            case BodyweightDose bodyweight -> messages.format(
-                    "dose.BODYWEIGHT",
-                    bodyweight.durationMinutes(),
-                    intensityLabel(bodyweight.intensity(), messages),
-                    bodyweight.sets(),
-                    bodyweight.repsPerSet());
-            case YogaDose yoga -> messages.format(
-                    "dose.YOGA",
-                    yoga.durationMinutes(),
-                    intensityLabel(yoga.intensity(), messages),
-                    yogaFocusLabel(yoga.focus(), messages));
-        };
-    }
-
-    private static String intensityLabel(Intensity intensity, CoachMessages messages) {
-        return messages.text("intensity." + intensity.name());
-    }
-
-    private static String workoutTypeLabel(RunningWorkoutType workoutType, CoachMessages messages) {
-        return messages.text("workoutType." + workoutType.name());
-    }
-
-    private static String yogaFocusLabel(YogaFocus focus, CoachMessages messages) {
-        return messages.text("yogaFocus." + focus.name());
     }
 }

@@ -6,6 +6,7 @@ import dev.schaefer.runalyze.mcp.domain.MetricGroup;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -65,15 +66,18 @@ class ReadinessConfigValidationTest {
     @Test
     void producerRejectsInvalidReadinessConfigDuringConstruction() {
         assertInvalid(() -> new ReadinessConfigProducer(
-                -1.0, 0.35, 0.35, 0.10, 0.10, 80, 55, 10.0, 90, 100.0, 4, "sleep,hrv"));
+                -1.0, 0.35, 0.35, 0.10, 0.10, 80, 55, 10.0, 90, 100.0, 4,
+                Optional.of("sleep,hrv")));
         assertInvalid(() -> new ReadinessConfigProducer(
-                0.30, 0.35, 0.35, 0.10, 0.10, 80, 55, 10.0, 90, 100.0, 4, "sleep,unknown"));
+                0.30, 0.35, 0.35, 0.10, 0.10, 80, 55, 10.0, 90, 100.0, 4,
+                Optional.of("sleep,unknown")));
     }
 
     @Test
     void producerBuildsValidatedReadinessConfig() {
         ReadinessConfigProducer producer = new ReadinessConfigProducer(
-                0.40, 0.30, 0.20, 0.05, 0.05, 85, 60, 12.0, 75, 110.0, 5, "sleep,training-load");
+                0.40, 0.30, 0.20, 0.05, 0.05, 85, 60, 12.0, 75, 110.0, 5,
+                Optional.of("sleep,training-load"));
 
         ReadinessConfig config = producer.readinessConfig();
 

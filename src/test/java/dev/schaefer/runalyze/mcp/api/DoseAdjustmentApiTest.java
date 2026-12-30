@@ -1,10 +1,12 @@
 package dev.schaefer.runalyze.mcp.api;
 
+import dev.schaefer.runalyze.mcp.config.CoachDataDirectory;
 import dev.schaefer.runalyze.mcp.mcp.FakeRunalyzeMcpServer;
 import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
+import jakarta.inject.Inject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -23,9 +25,13 @@ import static org.hamcrest.Matchers.nullValue;
 @TestProfile(DoseAdjustmentApiTest.LowReadinessProfile.class)
 class DoseAdjustmentApiTest {
 
+    @Inject
+    CoachDataDirectory dataDirectory;
+
     @BeforeEach
     void resetFakeMcpServer() {
         FakeRunalyzeMcpServer.reset();
+        TestDataFiles.deleteAll(dataDirectory);
     }
 
     @Test

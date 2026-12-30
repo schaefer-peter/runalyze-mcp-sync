@@ -1,6 +1,7 @@
 package dev.schaefer.runalyze.mcp.config;
 
 import dev.schaefer.runalyze.mcp.domain.MetricGroup;
+import dev.schaefer.runalyze.mcp.domain.TrendWindow;
 
 import java.util.HashSet;
 import java.util.List;
@@ -39,7 +40,30 @@ public record ReadinessConfig(
         int trendMinValidDays,
         List<MetricGroup> requiredMetrics) {
 
-    private static final int TREND_WINDOW_DAYS = 7;
+    /** Default sleep weight. */
+    public static final String DEFAULT_SLEEP_WEIGHT = "0.30";
+    /** Default HRV weight. */
+    public static final String DEFAULT_HRV_WEIGHT = "0.35";
+    /** Default training load weight. */
+    public static final String DEFAULT_LOAD_WEIGHT = "0.35";
+    /** Default sleep trend weight. */
+    public static final String DEFAULT_SLEEP_TREND_WEIGHT = "0.10";
+    /** Default HRV trend weight. */
+    public static final String DEFAULT_HRV_TREND_WEIGHT = "0.10";
+    /** Default high-readiness threshold. */
+    public static final String DEFAULT_HIGH_THRESHOLD = "80";
+    /** Default moderate-readiness threshold. */
+    public static final String DEFAULT_MODERATE_THRESHOLD = "55";
+    /** Default hard-session penalty. */
+    public static final String DEFAULT_HARD_SESSION_PENALTY = "10";
+    /** Default hard-session duration threshold in minutes. */
+    public static final String DEFAULT_HARD_SESSION_DURATION_MINUTES = "90";
+    /** Default hard-session training load threshold. */
+    public static final String DEFAULT_HARD_SESSION_LOAD_THRESHOLD = "100";
+    /** Default minimum valid trend days. */
+    public static final String DEFAULT_TREND_MIN_VALID_DAYS = "4";
+    /** Default required metric groups. */
+    public static final String DEFAULT_REQUIRED_METRICS = "sleep,hrv";
 
     public ReadinessConfig {
         validateWeight("sleepWeight", sleepWeight);
@@ -69,8 +93,8 @@ public record ReadinessConfig(
         if (!Double.isFinite(hardSessionLoadThreshold) || hardSessionLoadThreshold <= 0.0) {
             throw new IllegalArgumentException("hardSessionLoadThreshold must be a finite number > 0");
         }
-        if (trendMinValidDays < 1 || trendMinValidDays > TREND_WINDOW_DAYS) {
-            throw new IllegalArgumentException("trendMinValidDays must be between 1 and 7");
+        if (trendMinValidDays < 1 || trendMinValidDays > TrendWindow.DAYS) {
+            throw new IllegalArgumentException("trendMinValidDays must be between 1 and " + TrendWindow.DAYS);
         }
         if (requiredMetrics == null) {
             throw new IllegalArgumentException("requiredMetrics must not be null");
@@ -91,18 +115,18 @@ public record ReadinessConfig(
      */
     public static ReadinessConfig defaults() {
         return new ReadinessConfig(
-                0.30,
-                0.35,
-                0.35,
-                0.10,
-                0.10,
-                80,
-                55,
-                10.0,
-                90,
-                100.0,
-                4,
-                List.of(MetricGroup.SLEEP, MetricGroup.HRV));
+                Double.parseDouble(DEFAULT_SLEEP_WEIGHT),
+                Double.parseDouble(DEFAULT_HRV_WEIGHT),
+                Double.parseDouble(DEFAULT_LOAD_WEIGHT),
+                Double.parseDouble(DEFAULT_SLEEP_TREND_WEIGHT),
+                Double.parseDouble(DEFAULT_HRV_TREND_WEIGHT),
+                Integer.parseInt(DEFAULT_HIGH_THRESHOLD),
+                Integer.parseInt(DEFAULT_MODERATE_THRESHOLD),
+                Double.parseDouble(DEFAULT_HARD_SESSION_PENALTY),
+                Integer.parseInt(DEFAULT_HARD_SESSION_DURATION_MINUTES),
+                Double.parseDouble(DEFAULT_HARD_SESSION_LOAD_THRESHOLD),
+                Integer.parseInt(DEFAULT_TREND_MIN_VALID_DAYS),
+                MetricGroup.parseList(DEFAULT_REQUIRED_METRICS));
     }
 
     private static void validateWeight(String name, double value) {

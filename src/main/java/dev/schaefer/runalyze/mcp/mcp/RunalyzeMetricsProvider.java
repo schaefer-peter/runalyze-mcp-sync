@@ -8,6 +8,7 @@ import dev.schaefer.runalyze.mcp.domain.SleepHistory;
 import dev.schaefer.runalyze.mcp.domain.SleepMetrics;
 import dev.schaefer.runalyze.mcp.domain.TrainingLoadMetrics;
 import dev.schaefer.runalyze.mcp.domain.TrainingMetrics;
+import dev.schaefer.runalyze.mcp.domain.TrendWindow;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import tools.jackson.databind.JsonNode;
@@ -53,7 +54,6 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
 
     private static final int ACTIVITY_LIMIT = 50;
     private static final int ELAPSED_HOURS = 24;
-    private static final int TREND_WINDOW_DAYS = 7;
     private static final String ITEMS_FIELD = "items";
     private static final String DATE_FIELD = "date";
     private static final String DATE_TIME_FIELD = "datetime";
@@ -73,8 +73,8 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
     public TrainingMetrics loadMetrics(LocalDate date) {
         Objects.requireNonNull(date, "date must not be null");
 
-        LocalDate historyStart = date.minusDays(TREND_WINDOW_DAYS);
-        LocalDate historyEnd = date.minusDays(1);
+        LocalDate historyStart = TrendWindow.start(date);
+        LocalDate historyEnd = TrendWindow.end(date);
 
         JsonNode sleepRoot = callTool(TOOL_GET_SLEEP_SUMMARY, dateRangeArguments(date, date));
         JsonNode hrvRoot = callTool(TOOL_GET_HRV_TREND, dateRangeArguments(date, date));
