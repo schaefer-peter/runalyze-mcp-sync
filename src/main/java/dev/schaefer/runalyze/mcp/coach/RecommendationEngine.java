@@ -1,10 +1,10 @@
 package dev.schaefer.runalyze.mcp.coach;
 
 import dev.schaefer.runalyze.mcp.config.ReadinessConfig;
+import dev.schaefer.runalyze.mcp.config.WeeklyRhythm;
 import dev.schaefer.runalyze.mcp.domain.ActivitySummary;
 import dev.schaefer.runalyze.mcp.domain.HrvHistory;
 import dev.schaefer.runalyze.mcp.domain.HrvMetrics;
-import dev.schaefer.runalyze.mcp.domain.Intensity;
 import dev.schaefer.runalyze.mcp.domain.MetricGroup;
 import dev.schaefer.runalyze.mcp.domain.ReadinessComponent;
 import dev.schaefer.runalyze.mcp.domain.ReadinessComponentType;
@@ -21,6 +21,7 @@ import dev.schaefer.runalyze.mcp.domain.TrendAssessment;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
+import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -29,6 +30,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * Derives a daily, cross-sport training recommendation from the available metrics.
@@ -45,22 +47,34 @@ public class RecommendationEngine implements RecommendationGenerator {
     private static final ReadinessConfig DEFAULT_CONFIG = ReadinessConfig.defaults();
 
     private final ReadinessConfig config;
+    private final WeeklyRhythm weeklyRhythm;
 
     /**
-     * Creates an engine with the provisional default readiness settings.
+     * Creates an engine with the provisional default readiness settings and weekly rhythm.
      */
     public RecommendationEngine() {
-        this.config = DEFAULT_CONFIG;
+        this(DEFAULT_CONFIG, WeeklyRhythm.defaults());
     }
 
     /**
-     * Creates an engine with the given validated readiness configuration.
+     * Creates an engine with the given validated readiness configuration and default rhythm.
      *
      * @param config readiness configuration, must not be {@code null}
      */
-    @Inject
     public RecommendationEngine(ReadinessConfig config) {
+        this(config, WeeklyRhythm.defaults());
+    }
+
+    /**
+     * Creates an engine with the given validated readiness configuration and weekly rhythm.
+     *
+     * @param config       readiness configuration, must not be {@code null}
+     * @param weeklyRhythm hard per-weekday rhythm, must not be {@code null}
+     */
+    @Inject
+    public RecommendationEngine(ReadinessConfig config, WeeklyRhythm weeklyRhythm) {
         this.config = config;
+        this.weeklyRhythm = weeklyRhythm;
     }
 
     /**
@@ -72,6 +86,7 @@ public class RecommendationEngine implements RecommendationGenerator {
     @Override
     public TrainingRecommendation recommend(TrainingMetrics metrics) {
         Objects.requireNonNull(metrics, "metrics must not be null");
+        LocalDate date = Objects.requireNonNull(metrics.date(), "metrics.date must not be null");
 
         List<String> rationale = new ArrayList<>();
         List<ScoredComponent> scoredComponents = new ArrayList<>();
@@ -151,24 +166,21 @@ public class RecommendationEngine implements RecommendationGenerator {
                                 component.assessment()))
                         .toList();
 
-        List<SessionSuggestion> sessions = switch (readiness) {
-            case LOW -> recoverySessions();
-            case MODERATE -> balancedSessions();
-            case HIGH -> performanceSessions();
-            case UNKNOWN -> conservativeSessions();
-        };
+        SessionPlan plan = planSession(date, rationale);
 
         return new TrainingRecommendation(
-                metrics.date(),
+                date,
                 readiness,
                 score,
                 ReadinessSource.APP_FORMULA,
-                summaryFor(readiness),
+                plan.restDay(),
+                summaryFor(readiness, plan.restDay()),
                 rationale,
                 components,
                 trends,
                 missingMetrics,
-                sessions,
+                plan.primarySession(),
+                List.of(),
                 Instant.now());
     }
 
@@ -187,24 +199,35 @@ public class RecommendationEngine implements RecommendationGenerator {
             rationale.add("Missing optional metric groups: " + missingLabels(missingMetrics) + ".");
         }
         rationale.addAll(trendRationale);
-        List<SessionSuggestion> sessions = switch (readiness) {
-            case LOW -> recoverySessions();
-            case MODERATE -> balancedSessions();
-            case HIGH -> performanceSessions();
-            case UNKNOWN -> conservativeSessions();
-        };
+        SessionPlan plan = planSession(metrics.date(), rationale);
         return new TrainingRecommendation(
                 metrics.date(),
                 readiness,
                 score,
                 ReadinessSource.RUNALYZE,
-                summaryFor(readiness),
+                plan.restDay(),
+                summaryFor(readiness, plan.restDay()),
                 rationale,
                 List.of(),
                 trends,
                 missingMetrics,
-                sessions,
+                plan.primarySession(),
+                List.of(),
                 Instant.now());
+    }
+
+    private SessionPlan planSession(LocalDate date, List<String> rationale) {
+        DayOfWeek day = date.getDayOfWeek();
+        Optional<Sport> configuredSport = weeklyRhythm.sportFor(day);
+        if (configuredSport.isEmpty()) {
+            rationale.add("Weekly rhythm: rest day on " + day.name() + "; no training session scheduled.");
+            return new SessionPlan(true, null);
+        }
+        Sport sport = configuredSport.get();
+        SessionSuggestion session = DefaultBaseline.templateFor(sport);
+        rationale.add("Weekly rhythm: " + sport.name() + " on " + day.name() + ".");
+        rationale.add(DefaultBaseline.PROVISIONAL_NOTICE);
+        return new SessionPlan(false, session);
     }
 
     private void addTrendComponent(List<ScoredComponent> scoredComponents, TrendResult trend) {
@@ -585,78 +608,16 @@ public class RecommendationEngine implements RecommendationGenerator {
         return ReadinessLevel.LOW;
     }
 
-    private String summaryFor(ReadinessLevel readiness) {
+    private String summaryFor(ReadinessLevel readiness, boolean restDay) {
+        if (restDay) {
+            return "Rest day per weekly rhythm: no training session scheduled; focus on recovery.";
+        }
         return switch (readiness) {
-            case LOW -> "Recovery is the priority today: keep intensity low and focus on mobility and sleep.";
-            case MODERATE -> "Solid readiness: combine an aerobic running session with moderate strength work.";
-            case HIGH -> "High readiness: a good day for a quality running session and demanding strength work.";
+            case LOW -> "Low readiness: keep today's configured session easy and prioritise recovery.";
+            case MODERATE -> "Solid readiness: complete today's configured session at a controlled intensity.";
+            case HIGH -> "High readiness: complete today's configured session with good quality.";
             case UNKNOWN -> "Limited data available: start conservatively and adjust based on how you feel.";
         };
-    }
-
-    private List<SessionSuggestion> recoverySessions() {
-        return List.of(
-                new SessionSuggestion(Sport.YOGA, Intensity.RECOVERY,
-                        "Restorative yoga and mobility",
-                        "Gentle yoga flow, hip openers and breathing exercises to support recovery.",
-                        25),
-                new SessionSuggestion(Sport.RUNNING, Intensity.RECOVERY,
-                        "Recovery walk or very easy jog",
-                        "Keep the effort conversational (zone 1) or simply take a 25-minute walk.",
-                        25),
-                new SessionSuggestion(Sport.BODYWEIGHT, Intensity.RECOVERY,
-                        "Gentle bodyweight mobility",
-                        "Dynamic stretching, ankle and hip mobility, and relaxed core work.",
-                        15));
-    }
-
-    private List<SessionSuggestion> balancedSessions() {
-        return List.of(
-                new SessionSuggestion(Sport.RUNNING, Intensity.EASY,
-                        "Aerobic base run",
-                        "Steady zone 2 run at a conversational pace.",
-                        45),
-                new SessionSuggestion(Sport.KETTLEBELL, Intensity.MODERATE,
-                        "Kettlebell strength circuit",
-                        "Swings, goblet squats, presses and carries at RPE 6-7.",
-                        25),
-                new SessionSuggestion(Sport.BODYWEIGHT, Intensity.EASY,
-                        "Bodyweight core and mobility",
-                        "Core stability, glute activation and a short mobility routine.",
-                        15));
-    }
-
-    private List<SessionSuggestion> performanceSessions() {
-        return List.of(
-                new SessionSuggestion(Sport.RUNNING, Intensity.HARD,
-                        "Quality run: tempo or intervals",
-                        "Warm up for 15 minutes, then 3 x 8 minutes at threshold with 3-minute recoveries, "
-                                + "followed by an easy cool-down.",
-                        55),
-                new SessionSuggestion(Sport.KETTLEBELL, Intensity.MODERATE,
-                        "Heavy kettlebell strength",
-                        "Swings, cleans, presses and squats at RPE 8 with long rests.",
-                        30),
-                new SessionSuggestion(Sport.YOGA, Intensity.RECOVERY,
-                        "Yoga cool-down and mobility",
-                        "Hip and hamstring focused flow to finish the day.",
-                        15));
-    }
-
-    private List<SessionSuggestion> conservativeSessions() {
-        return List.of(
-                new SessionSuggestion(Sport.RUNNING, Intensity.EASY,
-                        "Easy aerobic run",
-                        "Comfortable zone 2 run at a conversational pace.",
-                        35),
-                new SessionSuggestion(Sport.KETTLEBELL, Intensity.EASY,
-                        "Kettlebell technique session",
-                        "Light swings, Turkish get-up progressions and carries with a focus on form.",
-                        20),
-                new SessionSuggestion(Sport.YOGA, Intensity.RECOVERY,
-                        "Yoga and mobility",
-                        "Gentle full-body mobility and breathing exercises.",
-                        20));
     }
 
     private double clamp(double value, double min, double max) {
@@ -675,5 +636,8 @@ public class RecommendationEngine implements RecommendationGenerator {
 
     private record ScoredComponent(
             ReadinessComponentType type, double score, double weight, String assessment) {
+    }
+
+    private record SessionPlan(boolean restDay, SessionSuggestion primarySession) {
     }
 }
