@@ -157,17 +157,11 @@ public class RunalyzeMcpClient implements McpClient {
             throw new McpClientException("Runalyze MCP URL is invalid");
         }
         String baseUrl = uri.getScheme() + "://" + uri.getRawAuthority();
-        String path = uri.getRawPath();
-        String endpointPath;
-        if (path == null || path.isBlank() || "/".equals(path)) {
-            endpointPath = DEFAULT_ENDPOINT;
-        } else if (path.endsWith(DEFAULT_ENDPOINT)) {
-            endpointPath = path;
-        } else if (path.endsWith("/")) {
-            endpointPath = path + "mcp";
-        } else {
-            endpointPath = path + DEFAULT_ENDPOINT;
-        }
+        String rawPath = uri.getRawPath();
+        String path = rawPath == null ? "" : rawPath.replaceAll("/+$", "");
+        String endpointPath = path.isEmpty()
+                ? DEFAULT_ENDPOINT
+                : path.endsWith(DEFAULT_ENDPOINT) ? path : path + DEFAULT_ENDPOINT;
         String query = uri.getRawQuery();
         String endpoint = query == null || query.isBlank() ? endpointPath : endpointPath + "?" + query;
         HttpClientStreamableHttpTransport transport = HttpClientStreamableHttpTransport.builder(baseUrl)
@@ -181,6 +175,7 @@ public class RunalyzeMcpClient implements McpClient {
                 .build();
         return io.modelcontextprotocol.client.McpClient.sync(transport)
                 .clientInfo(McpSchema.Implementation.builder(CLIENT_NAME, CLIENT_VERSION).build())
+                .initializationTimeout(requestTimeout)
                 .requestTimeout(requestTimeout)
                 .build();
     }
@@ -248,7 +243,7 @@ public class RunalyzeMcpClient implements McpClient {
     }
 
     private McpClientException translateFailure(String action, Throwable error) {
-        LOG.warnf("Runalyze MCP failure while calling '%s': %s", action, causeClassNames(error));
+        LOG.warnf("Runalyze MCP failure while calling '%s': %s", action, failureDetails(error));
         if (hasCause(error, McpHttpClientTransportAuthorizationException.class)) {
             return new McpClientException("Runalyze MCP authentication failed");
         }
@@ -278,16 +273,25 @@ public class RunalyzeMcpClient implements McpClient {
         return false;
     }
 
-    private String causeClassNames(Throwable error) {
-        List<String> names = new ArrayList<>();
+    private String failureDetails(Throwable error) {
+        List<String> details = new ArrayList<>();
         Throwable current = error;
         while (current != null) {
-            names.add(current.getClass().getSimpleName());
+            String detail = current.getClass().getSimpleName();
+            if (current instanceof McpError mcpError
+                    && mcpError.getJsonRpcError() != null
+                    && mcpError.getJsonRpcError().code() != null) {
+                detail += "(code=" + mcpError.getJsonRpcError().code() + ")";
+            } else if (current instanceof McpHttpClientTransportAuthorizationException authError
+                    && authError.getResponseInfo() != null) {
+                detail += "(HTTP " + authError.getResponseInfo().statusCode() + ")";
+            }
+            details.add(detail);
             if (current.getCause() == current) {
                 break;
             }
             current = current.getCause();
         }
-        return String.join(" -> ", names);
+        return String.join(" -> ", details);
     }
 }

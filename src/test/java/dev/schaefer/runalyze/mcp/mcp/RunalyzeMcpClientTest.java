@@ -140,6 +140,18 @@ class RunalyzeMcpClientTest {
                 base + "/prefix", "test-token", Duration.ofSeconds(5), Duration.ofSeconds(2));
         prefixed.callTool("get_calculations", Map.of());
         assertEquals("/prefix/mcp", FakeRunalyzeMcpServer.capturedPaths().get(0));
+
+        FakeRunalyzeMcpServer.reset();
+        RunalyzeMcpClient trailingSlash = new RunalyzeMcpClient(
+                base + "/mcp/", "test-token", Duration.ofSeconds(5), Duration.ofSeconds(2));
+        trailingSlash.callTool("get_calculations", Map.of());
+        assertEquals("/mcp", FakeRunalyzeMcpServer.capturedPaths().get(0));
+
+        FakeRunalyzeMcpServer.reset();
+        RunalyzeMcpClient query = new RunalyzeMcpClient(
+                base + "/prefix/?tenant=1", "test-token", Duration.ofSeconds(5), Duration.ofSeconds(2));
+        query.callTool("get_calculations", Map.of());
+        assertEquals("/prefix/mcp", FakeRunalyzeMcpServer.capturedPaths().get(0));
     }
 
     @Test

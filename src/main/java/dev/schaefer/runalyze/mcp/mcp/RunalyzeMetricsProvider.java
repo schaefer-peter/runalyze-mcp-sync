@@ -34,6 +34,10 @@ import java.util.Objects;
  * {@link McpClient} and maps their structured responses into the existing domain.
  * Missing optional groups become {@code null}; malformed responses and integration
  * failures raise {@link McpClientException}.
+ *
+ * <p>{@code get_calculations} is a current snapshot without a date argument, so
+ * {@link #loadMetrics(LocalDate)} is intended for the current logical day. The date is
+ * still used for date-scoped sleep/HRV/activity queries and activity window filtering.
  */
 @ApplicationScoped
 public class RunalyzeMetricsProvider implements MetricsProvider {
@@ -98,9 +102,11 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
         JsonNode items = requireItems(root, TOOL_GET_SLEEP_SUMMARY);
         for (JsonNode item : items) {
             requireObject(item, TOOL_GET_SLEEP_SUMMARY);
-            boolean isNap = requiredBoolean(item, "is_nap", TOOL_GET_SLEEP_SUMMARY);
             LocalDate date = itemDate(item, TOOL_GET_SLEEP_SUMMARY);
-            if (isNap || !targetDate.equals(date)) {
+            if (!targetDate.equals(date)) {
+                continue;
+            }
+            if (requiredBoolean(item, "is_nap", TOOL_GET_SLEEP_SUMMARY)) {
                 continue;
             }
             Double durationMinutes = requiredDouble(item, "duration", TOOL_GET_SLEEP_SUMMARY);
@@ -195,8 +201,6 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
 
         for (JsonNode item : items) {
             requireObject(item, TOOL_GET_ACTIVITIES);
-            long id = requiredLong(item, "id", TOOL_GET_ACTIVITIES);
-            String sport = optionalString(item, "sport", TOOL_GET_ACTIVITIES);
             Instant timestamp = optionalTimestamp(item, TOOL_GET_ACTIVITIES);
             LocalDate activityDate = timestamp == null
                     ? itemDate(item, TOOL_GET_ACTIVITIES)
@@ -212,6 +216,8 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
                 // and today, rather than claiming a precise 24-hour window.
                 continue;
             }
+            long id = requiredLong(item, "id", TOOL_GET_ACTIVITIES);
+            String sport = optionalString(item, "sport", TOOL_GET_ACTIVITIES);
             Double seconds = requiredDouble(item, "duration", TOOL_GET_ACTIVITIES);
             Integer durationMinutes = (int) Math.round(seconds / 60.0);
             Double distanceKm = optionalDouble(item, "distance", TOOL_GET_ACTIVITIES);
