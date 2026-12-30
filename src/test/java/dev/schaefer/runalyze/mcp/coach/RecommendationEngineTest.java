@@ -48,14 +48,16 @@ class RecommendationEngineTest {
 
         assertEquals(ReadinessLevel.LOW, recommendation.readiness());
         assertTrue(recommendation.readinessScore() < 55);
-        assertTrue(recommendation.sessions().stream().anyMatch(s -> s.sport() == Sport.YOGA));
-        assertTrue(recommendation.sessions().stream().noneMatch(s -> s.intensity() == Intensity.HARD));
+        assertFalse(recommendation.restDay());
+        assertEquals(Sport.RUNNING, recommendation.primarySession().sport());
+        assertEquals(Intensity.EASY, recommendation.primarySession().dose().intensity());
+        assertTrue(recommendation.optionalSessions().isEmpty());
         assertFalse(recommendation.rationale().isEmpty());
         assertNotNull(recommendation.generatedAt());
     }
 
     @Test
-    void recommendsBalancedPlanForModerateReadiness() {
+    void selectsConfiguredPrimarySessionForModerateReadiness() {
         TrainingMetrics metrics = new TrainingMetrics(
                 DAY,
                 new SleepMetrics(DAY, 7.0, 65.0),
@@ -67,22 +69,24 @@ class RecommendationEngineTest {
 
         assertEquals(ReadinessLevel.MODERATE, recommendation.readiness());
         assertTrue(recommendation.readinessScore() >= 55 && recommendation.readinessScore() < 80);
-        assertTrue(recommendation.sessions().stream().anyMatch(s -> s.sport() == Sport.RUNNING));
-        assertTrue(recommendation.sessions().stream().anyMatch(s -> s.sport() == Sport.KETTLEBELL));
-        assertTrue(recommendation.sessions().stream().noneMatch(s -> s.intensity() == Intensity.HARD));
+        assertFalse(recommendation.restDay());
+        assertEquals(Sport.RUNNING, recommendation.primarySession().sport());
+        assertTrue(recommendation.primarySession().dose().intensity() != Intensity.HARD);
+        assertTrue(recommendation.optionalSessions().isEmpty());
     }
 
     @Test
-    void recommendsPerformancePlanForHighReadiness() {
+    void highReadinessDoesNotExceedBaselineSession() {
         TrainingMetrics metrics = highReadinessMetrics(List.of());
 
         TrainingRecommendation recommendation = engine.recommend(metrics);
 
         assertEquals(ReadinessLevel.HIGH, recommendation.readiness());
         assertTrue(recommendation.readinessScore() >= 80);
-        assertTrue(recommendation.sessions().stream()
-                .anyMatch(s -> s.sport() == Sport.RUNNING && s.intensity() == Intensity.HARD));
-        assertTrue(recommendation.sessions().stream().anyMatch(s -> s.sport() == Sport.KETTLEBELL));
+        assertFalse(recommendation.restDay());
+        assertEquals(Sport.RUNNING, recommendation.primarySession().sport());
+        assertTrue(recommendation.primarySession().dose().intensity() != Intensity.HARD);
+        assertTrue(recommendation.optionalSessions().isEmpty());
     }
 
     @Test
@@ -97,14 +101,16 @@ class RecommendationEngineTest {
         assertEquals(50, recommendation.readinessScore());
         assertEquals(List.of(MetricGroup.SLEEP, MetricGroup.HRV, MetricGroup.TRAINING_LOAD,
                 MetricGroup.ACTIVITIES), recommendation.missingMetrics());
-        assertEquals(3, recommendation.rationale().size());
+        assertEquals(5, recommendation.rationale().size());
         assertTrue(recommendation.rationale().get(0).contains("No sleep, HRV or training load data"));
         assertTrue(recommendation.rationale().stream()
                 .anyMatch(reason -> reason.contains("Sleep trend unavailable")));
         assertTrue(recommendation.rationale().stream()
                 .anyMatch(reason -> reason.contains("HRV trend unavailable")));
-        assertEquals(3, recommendation.sessions().size());
-        assertTrue(recommendation.sessions().stream().noneMatch(s -> s.intensity() == Intensity.HARD));
+        assertFalse(recommendation.restDay());
+        assertEquals(Sport.RUNNING, recommendation.primarySession().sport());
+        assertTrue(recommendation.primarySession().dose().intensity() != Intensity.HARD);
+        assertTrue(recommendation.optionalSessions().isEmpty());
     }
 
     @Test

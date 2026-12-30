@@ -56,11 +56,14 @@ public class TrainingCoach {
         LocalDate today = clock.instant().atZone(zoneId).toLocalDate();
         TrainingMetrics metrics = metricsProvider.loadMetrics(today);
         TrainingRecommendation recommendation = recommendationGenerator.recommend(metrics);
-        LOG.infof("Daily recommendation for %s: readiness=%s, score=%d, sessions=%d",
+        LOG.infof("Daily recommendation for %s: readiness=%s, score=%d, restDay=%s, primarySession=%s",
                 recommendation.date(),
                 recommendation.readiness(),
                 recommendation.readinessScore(),
-                recommendation.sessions().size());
+                recommendation.restDay(),
+                recommendation.primarySession() == null
+                        ? "none"
+                        : recommendation.primarySession().sport());
         return recommendation;
     }
 }
