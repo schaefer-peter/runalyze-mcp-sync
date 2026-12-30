@@ -13,6 +13,9 @@ Required environment variables:
 
 Optional environment variables:
     OPENROUTER_MODEL     Model ID (default: anthropic/claude-haiku-5.5)
+    OPENROUTER_MAX_TOKENS
+                         Maximum completion tokens, including reasoning tokens
+                         for reasoning models (default: 8000)
     PR_HEAD_SHA          Head commit SHA, shown in the comment
     MAX_DIFF_CHARS       Maximum diff characters sent to the model (default: 60000)
     GITHUB_API_URL       GitHub REST base URL (default: https://api.github.com)
@@ -31,6 +34,7 @@ import urllib.request
 COMMENT_MARKER = "<!-- ai-code-review -->"
 DEFAULT_MODEL = "anthropic/claude-haiku-5.5"
 DEFAULT_MAX_DIFF_CHARS = 60_000
+DEFAULT_MAX_TOKENS = 8_000
 GITHUB_API = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
 OPENROUTER_API = os.environ.get(
     "OPENROUTER_API_URL", "https://openrouter.ai/api/v1/chat/completions"
@@ -150,7 +154,7 @@ def truncate(text: str, limit: int) -> str:
     )
 
 
-def review_with_openrouter(api_key: str, model: str, pull: dict, diff: str) -> str:
+def review_with_openrouter(api_key: str, model: str, pull: dict, diff: str, max_tokens: int) -> str:
     description = pull.get("body") or "(no description provided)"
     user_prompt = (
         f"Pull request: {pull['title']} (#{pull['number']})\n"
@@ -168,7 +172,7 @@ def review_with_openrouter(api_key: str, model: str, pull: dict, diff: str) -> s
             {"role": "user", "content": user_prompt},
         ],
         "temperature": 0.1,
-        "max_tokens": 2000,
+        "max_tokens": max_tokens,
     }
     server_url = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     repository = os.environ.get("GITHUB_REPOSITORY", "")
@@ -195,9 +199,19 @@ def review_with_openrouter(api_key: str, model: str, pull: dict, diff: str) -> s
     choices = data.get("choices") or []
     if not choices:
         raise RuntimeError(f"OpenRouter returned no choices: {json.dumps(data)[:500]}")
-    content = ((choices[0].get("message") or {}).get("content") or "").strip()
+    message = choices[0].get("message") or {}
+    content = (message.get("content") or "").strip()
     if not content:
-        raise RuntimeError("OpenRouter returned an empty review")
+        finish_reason = choices[0].get("finish_reason")
+        usage = data.get("usage") or {}
+        completion_details = usage.get("completion_tokens_details") or {}
+        reasoning_tokens = completion_details.get("reasoning_tokens")
+        details = f"finish_reason={finish_reason!r}, max_tokens={max_tokens}"
+        if reasoning_tokens is not None:
+            details += f", reasoning_tokens={reasoning_tokens}"
+        if message.get("reasoning") or message.get("reasoning_details"):
+            details += ", reasoning-only response"
+        raise RuntimeError(f"OpenRouter returned an empty review ({details})")
     return content
 
 
@@ -230,6 +244,15 @@ def main() -> int:
     pr_number = require_env("PR_NUMBER")
     model = os.environ.get("OPENROUTER_MODEL", "").strip() or DEFAULT_MODEL
     max_diff_chars = int(os.environ.get("MAX_DIFF_CHARS", str(DEFAULT_MAX_DIFF_CHARS)))
+    max_tokens_raw = os.environ.get("OPENROUTER_MAX_TOKENS", str(DEFAULT_MAX_TOKENS)).strip()
+    try:
+        max_tokens = int(max_tokens_raw)
+    except ValueError as exc:
+        raise RuntimeError(
+            f"OPENROUTER_MAX_TOKENS must be a positive integer, got {max_tokens_raw!r}"
+        ) from exc
+    if max_tokens <= 0:
+        raise RuntimeError(f"OPENROUTER_MAX_TOKENS must be positive, got {max_tokens}")
     head_sha = os.environ.get("PR_HEAD_SHA", "").strip()
 
     pull_url = f"{GITHUB_API}/repos/{repository}/pulls/{pr_number}"
@@ -245,7 +268,7 @@ def main() -> int:
     diff_for_model = truncate(filtered_diff, max_diff_chars)
     print(f"Requesting review from OpenRouter model {model} ({len(diff_for_model)} diff chars)")
 
-    review = review_with_openrouter(api_key, model, pull, diff_for_model)
+    review = review_with_openrouter(api_key, model, pull, diff_for_model, max_tokens)
     comment_body = build_comment(model, review, head_sha)
 
     comments_url = f"{GITHUB_API}/repos/{repository}/issues/{pr_number}/comments"
