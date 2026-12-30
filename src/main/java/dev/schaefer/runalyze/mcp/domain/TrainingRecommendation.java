@@ -21,7 +21,8 @@ import java.util.List;
  * @param components       individual component assessments of the app readiness formula
  * @param trends           availability and coverage of sleep and HRV trend components
  * @param missingMetrics   metric groups that were unavailable when the recommendation was generated
- * @param primarySession   primary session for the day, {@code null} on rest days
+ * @param primarySession   primary session for the day, {@code null} on rest days or omitted sessions
+ * @param omittedSession   transparency record when readiness omitted the configured session
  * @param optionalSessions optional sessions, always empty in v1
  * @param generatedAt      generation timestamp
  */
@@ -37,6 +38,7 @@ public record TrainingRecommendation(
         List<TrendAssessment> trends,
         List<MetricGroup> missingMetrics,
         SessionSuggestion primarySession,
+        SessionOmission omittedSession,
         List<SessionSuggestion> optionalSessions,
         Instant generatedAt) {
 
@@ -48,6 +50,13 @@ public record TrainingRecommendation(
         optionalSessions = optionalSessions == null ? List.of() : List.copyOf(optionalSessions);
         if (restDay && primarySession != null) {
             throw new IllegalArgumentException("Rest day recommendation must not contain a primary session");
+        }
+        if (restDay && omittedSession != null) {
+            throw new IllegalArgumentException("Rest day recommendation must not contain an omitted session");
+        }
+        if (primarySession != null && omittedSession != null) {
+            throw new IllegalArgumentException(
+                    "Recommendation must not contain both a primary session and an omitted session");
         }
     }
 }

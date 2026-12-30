@@ -1,5 +1,7 @@
 package dev.schaefer.runalyze.mcp.coach;
 
+import dev.schaefer.runalyze.mcp.config.DoseAdjustmentConfig;
+import dev.schaefer.runalyze.mcp.config.LowReadinessAction;
 import dev.schaefer.runalyze.mcp.config.ReadinessConfig;
 import dev.schaefer.runalyze.mcp.config.WeeklyRhythm;
 import dev.schaefer.runalyze.mcp.domain.ActivitySummary;
@@ -10,6 +12,7 @@ import dev.schaefer.runalyze.mcp.domain.ReadinessComponent;
 import dev.schaefer.runalyze.mcp.domain.ReadinessComponentType;
 import dev.schaefer.runalyze.mcp.domain.ReadinessLevel;
 import dev.schaefer.runalyze.mcp.domain.ReadinessSource;
+import dev.schaefer.runalyze.mcp.domain.SessionOmission;
 import dev.schaefer.runalyze.mcp.domain.SessionSuggestion;
 import dev.schaefer.runalyze.mcp.domain.SleepHistory;
 import dev.schaefer.runalyze.mcp.domain.SleepMetrics;
@@ -48,12 +51,13 @@ public class RecommendationEngine implements RecommendationGenerator {
 
     private final ReadinessConfig config;
     private final WeeklyRhythm weeklyRhythm;
+    private final DoseAdjustmentConfig doseAdjustmentConfig;
 
     /**
      * Creates an engine with the provisional default readiness settings and weekly rhythm.
      */
     public RecommendationEngine() {
-        this(DEFAULT_CONFIG, WeeklyRhythm.defaults());
+        this(DEFAULT_CONFIG, WeeklyRhythm.defaults(), DoseAdjustmentConfig.defaults());
     }
 
     /**
@@ -62,7 +66,7 @@ public class RecommendationEngine implements RecommendationGenerator {
      * @param config readiness configuration, must not be {@code null}
      */
     public RecommendationEngine(ReadinessConfig config) {
-        this(config, WeeklyRhythm.defaults());
+        this(config, WeeklyRhythm.defaults(), DoseAdjustmentConfig.defaults());
     }
 
     /**
@@ -71,10 +75,25 @@ public class RecommendationEngine implements RecommendationGenerator {
      * @param config       readiness configuration, must not be {@code null}
      * @param weeklyRhythm hard per-weekday rhythm, must not be {@code null}
      */
-    @Inject
     public RecommendationEngine(ReadinessConfig config, WeeklyRhythm weeklyRhythm) {
+        this(config, weeklyRhythm, DoseAdjustmentConfig.defaults());
+    }
+
+    /**
+     * Creates an engine with the given validated configuration.
+     *
+     * @param config              readiness configuration, must not be {@code null}
+     * @param weeklyRhythm        hard per-weekday rhythm, must not be {@code null}
+     * @param doseAdjustmentConfig readiness-driven dose adjustment configuration, must not be {@code null}
+     */
+    @Inject
+    public RecommendationEngine(
+            ReadinessConfig config,
+            WeeklyRhythm weeklyRhythm,
+            DoseAdjustmentConfig doseAdjustmentConfig) {
         this.config = config;
         this.weeklyRhythm = weeklyRhythm;
+        this.doseAdjustmentConfig = doseAdjustmentConfig;
     }
 
     /**
@@ -166,7 +185,7 @@ public class RecommendationEngine implements RecommendationGenerator {
                                 component.assessment()))
                         .toList();
 
-        SessionPlan plan = planSession(date, rationale);
+        SessionPlan plan = planSession(date, readiness, rationale);
 
         return new TrainingRecommendation(
                 date,
@@ -174,12 +193,13 @@ public class RecommendationEngine implements RecommendationGenerator {
                 score,
                 ReadinessSource.APP_FORMULA,
                 plan.restDay(),
-                summaryFor(readiness, plan.restDay()),
+                summaryFor(readiness, plan),
                 rationale,
                 components,
                 trends,
                 missingMetrics,
                 plan.primarySession(),
+                plan.omittedSession(),
                 List.of(),
                 Instant.now());
     }
@@ -199,35 +219,48 @@ public class RecommendationEngine implements RecommendationGenerator {
             rationale.add("Missing optional metric groups: " + missingLabels(missingMetrics) + ".");
         }
         rationale.addAll(trendRationale);
-        SessionPlan plan = planSession(metrics.date(), rationale);
+        SessionPlan plan = planSession(metrics.date(), readiness, rationale);
         return new TrainingRecommendation(
                 metrics.date(),
                 readiness,
                 score,
                 ReadinessSource.RUNALYZE,
                 plan.restDay(),
-                summaryFor(readiness, plan.restDay()),
+                summaryFor(readiness, plan),
                 rationale,
                 List.of(),
                 trends,
                 missingMetrics,
                 plan.primarySession(),
+                plan.omittedSession(),
                 List.of(),
                 Instant.now());
     }
 
-    private SessionPlan planSession(LocalDate date, List<String> rationale) {
+    private SessionPlan planSession(LocalDate date, ReadinessLevel readiness, List<String> rationale) {
         DayOfWeek day = date.getDayOfWeek();
         Optional<Sport> configuredSport = weeklyRhythm.sportFor(day);
         if (configuredSport.isEmpty()) {
             rationale.add("Weekly rhythm: rest day on " + day.name() + "; no training session scheduled.");
-            return new SessionPlan(true, null);
+            return new SessionPlan(true, null, null);
         }
         Sport sport = configuredSport.get();
-        SessionSuggestion session = DefaultBaseline.templateFor(sport);
+        SessionSuggestion baseline = DefaultBaseline.templateFor(sport);
         rationale.add("Weekly rhythm: " + sport.name() + " on " + day.name() + ".");
         rationale.add(DefaultBaseline.PROVISIONAL_NOTICE);
-        return new SessionPlan(false, session);
+        if (readiness == ReadinessLevel.LOW
+                && doseAdjustmentConfig.lowReadinessAction() == LowReadinessAction.OMIT) {
+            SessionOmission omission = ReadinessDoseAdjuster.omitForLowReadiness(baseline);
+            omission.adjustmentReasons().stream()
+                    .map(reason -> reason.explanation())
+                    .forEach(rationale::add);
+            return new SessionPlan(false, null, omission);
+        }
+        SessionSuggestion session = ReadinessDoseAdjuster.adjust(baseline, readiness);
+        session.adjustmentReasons().stream()
+                .map(reason -> reason.explanation())
+                .forEach(rationale::add);
+        return new SessionPlan(false, session, null);
     }
 
     private void addTrendComponent(List<ScoredComponent> scoredComponents, TrendResult trend) {
@@ -608,12 +641,16 @@ public class RecommendationEngine implements RecommendationGenerator {
         return ReadinessLevel.LOW;
     }
 
-    private String summaryFor(ReadinessLevel readiness, boolean restDay) {
-        if (restDay) {
+    private String summaryFor(ReadinessLevel readiness, SessionPlan plan) {
+        if (plan.restDay()) {
             return "Rest day per weekly rhythm: no training session scheduled; focus on recovery.";
         }
+        if (plan.omittedSession() != null) {
+            return "Low readiness: today's configured " + plan.omittedSession().sport().name()
+                    + " session is omitted; prioritise recovery.";
+        }
         return switch (readiness) {
-            case LOW -> "Low readiness: keep today's configured session easy and prioritise recovery.";
+            case LOW -> "Low readiness: today's configured session is reduced and easy; prioritise recovery.";
             case MODERATE -> "Solid readiness: complete today's configured session at a controlled intensity.";
             case HIGH -> "High readiness: complete today's configured session with good quality.";
             case UNKNOWN -> "Limited data available: start conservatively and adjust based on how you feel.";
@@ -638,6 +675,7 @@ public class RecommendationEngine implements RecommendationGenerator {
             ReadinessComponentType type, double score, double weight, String assessment) {
     }
 
-    private record SessionPlan(boolean restDay, SessionSuggestion primarySession) {
+    private record SessionPlan(
+            boolean restDay, SessionSuggestion primarySession, SessionOmission omittedSession) {
     }
 }
