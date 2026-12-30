@@ -3,6 +3,7 @@ package dev.schaefer.runalyze.mcp.coach;
 import dev.schaefer.runalyze.mcp.config.CoachLanguage;
 import dev.schaefer.runalyze.mcp.config.ReadinessConfig;
 import dev.schaefer.runalyze.mcp.domain.ActivitySummary;
+import dev.schaefer.runalyze.mcp.domain.HealthIssue;
 import dev.schaefer.runalyze.mcp.domain.HrvHistory;
 import dev.schaefer.runalyze.mcp.domain.HrvMetrics;
 import dev.schaefer.runalyze.mcp.domain.Intensity;
@@ -11,6 +12,7 @@ import dev.schaefer.runalyze.mcp.domain.ReadinessComponent;
 import dev.schaefer.runalyze.mcp.domain.ReadinessComponentType;
 import dev.schaefer.runalyze.mcp.domain.ReadinessLevel;
 import dev.schaefer.runalyze.mcp.domain.ReadinessSource;
+import dev.schaefer.runalyze.mcp.domain.ScheduleExceptionEntry;
 import dev.schaefer.runalyze.mcp.domain.SleepHistory;
 import dev.schaefer.runalyze.mcp.domain.SleepMetrics;
 import dev.schaefer.runalyze.mcp.domain.Sport;
@@ -27,6 +29,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -89,6 +92,125 @@ class RecommendationEngineTest {
         assertEquals(Sport.RUNNING, recommendation.primarySession().sport());
         assertTrue(recommendation.primarySession().dose().intensity() != Intensity.HARD);
         assertTrue(recommendation.optionalSessions().isEmpty());
+    }
+
+    @Test
+    void forcesRestDayWhenHealthIssueIsActiveAndOverridesScheduleExceptions() {
+        List<HealthIssue> healthIssues = List.of(
+                new HealthIssue(
+                        42L,
+                        "illness",
+                        "Krankheit",
+                        "Erkältung",
+                        "Ganzkörper",
+                        "Grippe",
+                        LocalDate.of(2026, 12, 20),
+                        null,
+                        true),
+                new HealthIssue(
+                        41L,
+                        "injury",
+                        "Verletzung",
+                        "Fußverletzung",
+                        "Fuß",
+                        null,
+                        LocalDate.of(2026, 12, 25),
+                        null,
+                        true));
+        TrainingMetrics metrics = new TrainingMetrics(
+                DAY,
+                new SleepMetrics(DAY, 8.0, 90.0),
+                new HrvMetrics(DAY, 70.0, 60.0),
+                new TrainingLoadMetrics(DAY, 85.0, 77.0, 8.0, 0.95),
+                List.of(),
+                null,
+                null,
+                null,
+                healthIssues);
+
+        TrainingRecommendation recommendation = engine.recommend(
+                metrics, List.of(ScheduleExceptionEntry.substitute(DAY, Sport.BODYWEIGHT)));
+
+        assertEquals(ReadinessLevel.HIGH, recommendation.readiness());
+        assertTrue(recommendation.restDay());
+        assertNull(recommendation.primarySession());
+        assertNull(recommendation.omittedSession());
+        assertNull(recommendation.scheduleDeviation());
+        assertEquals(healthIssues, recommendation.activeHealthIssues());
+        assertTrue(recommendation.summary().contains("Active health issue"));
+        assertTrue(recommendation.rationale().stream()
+                .anyMatch(line -> line.contains("Krankheit")
+                        && line.contains("Erkältung")
+                        && line.contains("since 2026-12-20")));
+        assertTrue(recommendation.rationale().stream()
+                .anyMatch(line -> line.contains("Verletzung") && line.contains("Fußverletzung")));
+        assertEquals(1, recommendation.rationale().stream()
+                .filter(line -> line.contains("no training today"))
+                .count());
+    }
+
+    @Test
+    void healthRestDayDoesNotRequireMissingTrainingMetrics() {
+        TrainingMetrics metrics = new TrainingMetrics(
+                DAY,
+                null,
+                null,
+                null,
+                List.of(),
+                null,
+                null,
+                null,
+                List.of(new HealthIssue(
+                        42L,
+                        "illness",
+                        null,
+                        "Erkältung",
+                        null,
+                        null,
+                        LocalDate.of(2026, 12, 20),
+                        null,
+                        true)));
+
+        TrainingRecommendation recommendation = engine.recommend(metrics);
+
+        assertEquals(ReadinessLevel.UNKNOWN, recommendation.readiness());
+        assertTrue(recommendation.restDay());
+        assertNull(recommendation.primarySession());
+        assertTrue(recommendation.rationale().stream()
+                .anyMatch(line -> line.contains("illness")
+                        && line.contains("Erkältung")
+                        && line.contains("since 2026-12-20")));
+    }
+
+    @Test
+    void listsClosedHealthIssuePeriodInRationale() {
+        TrainingMetrics metrics = new TrainingMetrics(
+                DAY,
+                new SleepMetrics(DAY, 8.0, 90.0),
+                new HrvMetrics(DAY, 70.0, 60.0),
+                new TrainingLoadMetrics(DAY, 85.0, 77.0, 8.0, 0.95),
+                List.of(),
+                null,
+                null,
+                null,
+                List.of(new HealthIssue(
+                        41L,
+                        "injury",
+                        "Verletzung",
+                        "Fußverletzung",
+                        "Fuß",
+                        null,
+                        LocalDate.of(2026, 12, 25),
+                        LocalDate.of(2026, 12, 31),
+                        true)));
+
+        TrainingRecommendation recommendation = engine.recommend(metrics);
+
+        assertTrue(recommendation.restDay());
+        assertTrue(recommendation.rationale().stream()
+                .anyMatch(line -> line.contains("Verletzung")
+                        && line.contains("Fußverletzung")
+                        && line.contains("2026-12-25 to 2026-12-31")));
     }
 
     @Test

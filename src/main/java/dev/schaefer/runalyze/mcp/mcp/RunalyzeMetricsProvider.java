@@ -2,6 +2,7 @@ package dev.schaefer.runalyze.mcp.mcp;
 
 import dev.schaefer.runalyze.mcp.coach.MetricsProvider;
 import dev.schaefer.runalyze.mcp.domain.ActivitySummary;
+import dev.schaefer.runalyze.mcp.domain.HealthIssue;
 import dev.schaefer.runalyze.mcp.domain.HrvHistory;
 import dev.schaefer.runalyze.mcp.domain.HrvMetrics;
 import dev.schaefer.runalyze.mcp.domain.SleepHistory;
@@ -35,8 +36,9 @@ import java.util.TreeMap;
  * Runalyze-backed implementation of {@link MetricsProvider}.
  *
  * <p>Calls the verified Runalyze MCP tools ({@code get_sleep_summary},
- * {@code get_hrv_trend}, {@code get_calculations} and {@code get_activities}) through
- * {@link McpClient} and maps their structured responses into the existing domain.
+ * {@code get_hrv_trend}, {@code get_calculations}, {@code get_activities} and
+ * {@code get_health_diseases}) through {@link McpClient} and maps their structured
+ * responses into the existing domain.
  * Missing optional groups become {@code null}; malformed responses and integration
  * failures raise {@link McpClientException}.
  *
@@ -51,8 +53,10 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
     public static final String TOOL_GET_HRV_TREND = "get_hrv_trend";
     public static final String TOOL_GET_CALCULATIONS = "get_calculations";
     public static final String TOOL_GET_ACTIVITIES = "get_activities";
+    public static final String TOOL_GET_HEALTH_DISEASES = "get_health_diseases";
 
     private static final int ACTIVITY_LIMIT = 50;
+    private static final int HEALTH_ISSUE_LIMIT = 200;
     private static final int ELAPSED_HOURS = 24;
     private static final String ITEMS_FIELD = "items";
     private static final String DATE_FIELD = "date";
@@ -84,6 +88,11 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
                 TOOL_GET_HRV_TREND, dateRangeArguments(historyStart, historyEnd));
         JsonNode calculationsRoot = callTool(TOOL_GET_CALCULATIONS, Map.of());
         JsonNode activitiesRoot = callTool(TOOL_GET_ACTIVITIES, activityArguments(date));
+        // The default five-year lookback window ensures long-running entries are included;
+        // filtering to entries overlapping the reference date happens locally.
+        JsonNode healthDiseasesRoot = callTool(
+                TOOL_GET_HEALTH_DISEASES,
+                Map.of("end_date", date.toString(), "limit", HEALTH_ISSUE_LIMIT));
 
         SleepMetrics sleep = mapSleep(sleepRoot, date);
         HrvMetrics hrv = mapHrv(hrvRoot, calculationsRoot, date);
@@ -92,11 +101,13 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
                 hrvHistoryRoot, calculationsRoot, historyStart, historyEnd);
         TrainingLoadMetrics load = mapLoad(calculationsRoot, date);
         List<ActivitySummary> activities = mapActivities(activitiesRoot, date);
+        List<HealthIssue> activeHealthIssues = mapActiveHealthIssues(healthDiseasesRoot, date);
 
         // The captured get_calculations schema exposes no readiness value, so no
         // Runalyze-provided readiness score is invented here.
         return new TrainingMetrics(
-                date, sleep, hrv, load, activities, null, sleepHistory, hrvHistory);
+                date, sleep, hrv, load, activities, null, sleepHistory, hrvHistory,
+                activeHealthIssues);
     }
 
     private JsonNode callTool(String toolName, Map<String, Object> arguments) {
@@ -325,6 +336,70 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
                     id, activityDate, sport, durationMinutes, distanceKm, null));
         }
         return List.copyOf(activities);
+    }
+
+    private List<HealthIssue> mapActiveHealthIssues(JsonNode root, LocalDate targetDate) {
+        JsonNode items = requireItems(root, TOOL_GET_HEALTH_DISEASES);
+        List<HealthIssue> active = new ArrayList<>();
+        for (JsonNode item : items) {
+            requireObject(item, TOOL_GET_HEALTH_DISEASES);
+            LocalDate startDate = requiredDate(item, "start_date", TOOL_GET_HEALTH_DISEASES);
+            LocalDate endDate = optionalDate(item, "end_date", TOOL_GET_HEALTH_DISEASES);
+            if (!HealthIssue.overlaps(startDate, endDate, targetDate)) {
+                continue;
+            }
+            HealthIssue issue = new HealthIssue(
+                    optionalLong(item, "id", TOOL_GET_HEALTH_DISEASES),
+                    requiredString(item, "type", TOOL_GET_HEALTH_DISEASES),
+                    optionalString(item, "type_label", TOOL_GET_HEALTH_DISEASES),
+                    requiredString(item, "title", TOOL_GET_HEALTH_DISEASES),
+                    optionalString(item, "body_party", TOOL_GET_HEALTH_DISEASES),
+                    optionalString(item, "disease_label", TOOL_GET_HEALTH_DISEASES),
+                    startDate,
+                    endDate,
+                    optionalBoolean(item, "is_current", TOOL_GET_HEALTH_DISEASES));
+            active.add(issue);
+        }
+        return List.copyOf(active);
+    }
+
+    private LocalDate requiredDate(JsonNode parent, String field, String toolName) {
+        return parseDate(requiredString(parent, field, toolName), toolName);
+    }
+
+    private LocalDate optionalDate(JsonNode parent, String field, String toolName) {
+        String text = optionalString(parent, field, toolName);
+        return text == null ? null : parseDate(text, toolName);
+    }
+
+    private LocalDate parseDate(String text, String toolName) {
+        try {
+            return LocalDate.parse(text);
+        } catch (DateTimeParseException e) {
+            throw McpJson.invalidResponse(toolName);
+        }
+    }
+
+    private Long optionalLong(JsonNode parent, String field, String toolName) {
+        JsonNode node = parent.get(field);
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (!node.isIntegralNumber()) {
+            throw McpJson.invalidResponse(toolName);
+        }
+        return node.asLong();
+    }
+
+    private boolean optionalBoolean(JsonNode parent, String field, String toolName) {
+        JsonNode node = parent.get(field);
+        if (node == null || node.isNull()) {
+            return false;
+        }
+        if (!node.isBoolean()) {
+            throw McpJson.invalidResponse(toolName);
+        }
+        return node.booleanValue();
     }
 
     private JsonNode requireItems(JsonNode root, String toolName) {

@@ -1,6 +1,7 @@
 package dev.schaefer.runalyze.mcp.mcp;
 
 import dev.schaefer.runalyze.mcp.domain.ActivitySummary;
+import dev.schaefer.runalyze.mcp.domain.HealthIssue;
 import dev.schaefer.runalyze.mcp.domain.HrvHistory;
 import dev.schaefer.runalyze.mcp.domain.HrvMetrics;
 import dev.schaefer.runalyze.mcp.domain.SleepHistory;
@@ -88,6 +89,59 @@ class RunalyzeMetricsProviderTest {
         assertEquals(
                 Map.of("start_date", "2026-12-28", "end_date", "2026-12-29", "limit", 50),
                 client.argumentsFor("get_activities"));
+        assertEquals(Map.of("end_date", "2026-12-29", "limit", 200),
+                client.argumentsFor("get_health_diseases"));
+        assertEquals(List.of(new HealthIssue(
+                42L,
+                "illness",
+                "Krankheit",
+                "Erkältung",
+                "Ganzkörper",
+                "Grippe",
+                LocalDate.of(2026, 12, 20),
+                null,
+                true)),
+                metrics.activeHealthIssues());
+    }
+
+    @Test
+    void keepsOnlyHealthIssuesOverlappingTheTargetDate() {
+        CapturingClient client = new CapturingClient(Map.of(
+                "get_sleep_summary", "{\"items\":[]}",
+                "get_hrv_trend", "{\"items\":[]}",
+                "get_calculations", "{}",
+                "get_activities", "{\"items\":[]}",
+                "get_health_diseases", "{\"items\":["
+                        + healthItem(1, "2026-12-20", null, true, "Aktive Krankheit") + ","
+                        + healthItem(2, "2026-12-29", "2026-12-29", true, "Heute") + ","
+                        + healthItem(3, "2026-12-01", "2026-12-28", false, "Vorbei") + ","
+                        + healthItem(4, "2026-12-30", null, false, "Zukunft") + ","
+                        + healthItem(5, "2026-12-19", null, false, "Offen trotz is_current=false") + "]}"));
+        RunalyzeMetricsProvider provider = new RunalyzeMetricsProvider(client, FIXED_CLOCK, BERLIN);
+
+        TrainingMetrics metrics = provider.loadMetrics(DAY);
+
+        assertEquals(List.of(1L, 2L, 5L),
+                metrics.activeHealthIssues().stream().map(HealthIssue::id).toList());
+    }
+
+    @Test
+    void ignoresMalformedHistoricalHealthEntriesOutsideTheTargetDate() {
+        CapturingClient client = new CapturingClient(Map.of(
+                "get_sleep_summary", "{\"items\":[]}",
+                "get_hrv_trend", "{\"items\":[]}",
+                "get_calculations", "{}",
+                "get_activities", "{\"items\":[]}",
+                "get_health_diseases", "{\"items\":["
+                        + "{\"start_date\":\"2026-12-01\",\"end_date\":\"2026-12-10\","
+                        + "\"id\":\"not-an-integer\",\"title\":\"\"},"
+                        + healthItem(1, "2026-12-20", null, true, "Aktive Krankheit") + "]}"));
+        RunalyzeMetricsProvider provider = new RunalyzeMetricsProvider(client, FIXED_CLOCK, BERLIN);
+
+        TrainingMetrics metrics = provider.loadMetrics(DAY);
+
+        assertEquals(List.of(1L),
+                metrics.activeHealthIssues().stream().map(HealthIssue::id).toList());
     }
 
     @Test
@@ -328,7 +382,20 @@ class RunalyzeMetricsProviderTest {
                         + "\"date\":\"2026-12-29\",\"datetime\":\"2026-12-29T05:00:00+01:00\"}]}"),
                 Map.of("get_activities", "{\"items\":[{\"id\":1,\"sport\":\"Running\","
                         + "\"date\":\"2026-12-29\",\"datetime\":\"not-a-timestamp\","
-                        + "\"duration\":1800}]}"));
+                        + "\"duration\":1800}]}"),
+                Map.of("get_health_diseases", "{\"items\":[{\"type\":\"illness\","
+                        + "\"title\":\"Illness\"}]}"),
+                Map.of("get_health_diseases", "{\"items\":[{\"type\":\"illness\","
+                        + "\"title\":\"Illness\",\"start_date\":\"not-a-date\"}]}"),
+                Map.of("get_health_diseases", "{\"items\":[{\"type\":\"illness\","
+                        + "\"title\":\"Illness\",\"start_date\":\"2026-12-20\","
+                        + "\"end_date\":\"not-a-date\"}]}"),
+                Map.of("get_health_diseases", "{\"items\":[{\"id\":\"not-an-integer\","
+                        + "\"type\":\"illness\",\"title\":\"Illness\","
+                        + "\"start_date\":\"2026-12-20\"}]}"),
+                Map.of("get_health_diseases", "{\"items\":[{\"type\":\"illness\","
+                        + "\"title\":\"Illness\",\"start_date\":\"2026-12-20\","
+                        + "\"is_current\":\"yes\"}]}"));
         for (Map<String, String> override : invalidCases) {
             Map<String, String> responses = validEmptyResponses();
             responses.putAll(override);
@@ -355,6 +422,26 @@ class RunalyzeMetricsProviderTest {
     }
 
     @Test
+    void propagatesHealthToolErrorsInsteadOfContinuingWithoutHealthData() {
+        McpClient client = (toolName, arguments) -> {
+            if ("get_health_diseases".equals(toolName)) {
+                throw new McpClientException("Runalyze MCP authentication failed");
+            }
+            return switch (toolName) {
+                case "get_sleep_summary", "get_hrv_trend", "get_activities" -> "{\"items\":[]}";
+                case "get_calculations" -> "{}";
+                default -> throw new McpClientException("Unexpected tool call: " + toolName);
+            };
+        };
+        RunalyzeMetricsProvider provider = new RunalyzeMetricsProvider(client, FIXED_CLOCK, BERLIN);
+
+        McpClientException exception = assertThrows(
+                McpClientException.class, () -> provider.loadMetrics(DAY));
+
+        assertEquals("Runalyze MCP authentication failed", exception.getMessage());
+    }
+
+    @Test
     void propagatesMcpClientErrorsInsteadOfReturningEmptyMetrics() {
         McpClient failingClient = (toolName, arguments) -> {
             throw new McpClientException("Runalyze MCP authentication failed");
@@ -377,7 +464,17 @@ class RunalyzeMetricsProviderTest {
                 FakeRunalyzeMcpServer.fixture("calculations-response.json").toString());
         responses.put("get_activities",
                 FakeRunalyzeMcpServer.fixture("activities-response.json").toString());
+        responses.put("get_health_diseases",
+                FakeRunalyzeMcpServer.fixture("health-diseases-active-response.json").toString());
         return new CapturingClient(responses);
+    }
+
+    private String healthItem(
+            long id, String startDate, String endDate, boolean current, String title) {
+        return "{\"id\":" + id + ",\"type\":\"illness\",\"type_label\":\"Krankheit\","
+                + "\"start_date\":\"" + startDate + "\","
+                + "\"end_date\":" + (endDate == null ? "null" : "\"" + endDate + "\"") + ","
+                + "\"is_current\":" + current + ",\"title\":\"" + title + "\"}";
     }
 
     private String sleepItem(String date, int duration, int quality, boolean nap) {
@@ -396,7 +493,8 @@ class RunalyzeMetricsProviderTest {
         private final Map<String, List<Map<String, Object>>> calls = new LinkedHashMap<>();
 
         private CapturingClient(Map<String, String> responses) {
-            this.responses = responses;
+            this.responses = new LinkedHashMap<>(responses);
+            this.responses.putIfAbsent("get_health_diseases", "{\"items\":[]}");
         }
 
         @Override

@@ -81,7 +81,7 @@ public class TrainingCoach {
         List<ScheduleExceptionEntry> scheduleExceptions = scheduleExceptionStore.loadAll();
         TrainingRecommendation generated =
                 recommendationGenerator.recommend(metrics, scheduleExceptions);
-        TrainingRecommendation candidate = withGeneratedAt(generated, startedAt);
+        TrainingRecommendation candidate = generated.withGeneratedAt(startedAt);
         persistIfNewest(candidate, new PublicationOrder(candidate.date(), startedAt, sequence));
         LOG.infof("Daily recommendation for %s: readiness=%s, score=%d, restDay=%s, primarySession=%s",
                 candidate.date(),
@@ -146,26 +146,6 @@ public class TrainingCoach {
             return order.sequence() > lastPublishedOrder.sequence();
         }
         return true;
-    }
-
-    private TrainingRecommendation withGeneratedAt(
-            TrainingRecommendation recommendation, Instant generatedAt) {
-        return new TrainingRecommendation(
-                recommendation.date(),
-                recommendation.readiness(),
-                recommendation.readinessScore(),
-                recommendation.readinessSource(),
-                recommendation.restDay(),
-                recommendation.summary(),
-                recommendation.rationale(),
-                recommendation.components(),
-                recommendation.trends(),
-                recommendation.missingMetrics(),
-                recommendation.primarySession(),
-                recommendation.omittedSession(),
-                recommendation.scheduleDeviation(),
-                recommendation.optionalSessions(),
-                generatedAt);
     }
 
     private record PublicationOrder(LocalDate date, Instant generatedAt, long sequence) {

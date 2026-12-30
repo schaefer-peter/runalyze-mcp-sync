@@ -19,6 +19,7 @@ import java.util.List;
  * @param runalyzeReadiness  verified Runalyze-provided readiness score, may be {@code null}
  * @param sleepHistory       seven-day sleep history excluding the reference date, may be {@code null}
  * @param hrvHistory         seven-day HRV history excluding the reference date, may be {@code null}
+ * @param activeHealthIssues health disease/injury entries active on the reference date, never {@code null}
  */
 public record TrainingMetrics(
         LocalDate date,
@@ -28,10 +29,36 @@ public record TrainingMetrics(
         List<ActivitySummary> recentActivities,
         Double runalyzeReadiness,
         SleepHistory sleepHistory,
-        HrvHistory hrvHistory) {
+        HrvHistory hrvHistory,
+        List<HealthIssue> activeHealthIssues) {
 
     public TrainingMetrics {
         recentActivities = recentActivities == null ? List.of() : List.copyOf(recentActivities);
+        activeHealthIssues = activeHealthIssues == null ? List.of() : List.copyOf(activeHealthIssues);
+    }
+
+    /**
+     * Creates metrics without active health issues.
+     *
+     * @param date              reference date
+     * @param sleep             sleep metrics, may be {@code null}
+     * @param hrv               HRV metrics, may be {@code null}
+     * @param load              training load metrics, may be {@code null}
+     * @param recentActivities  recently completed activities, never {@code null}
+     * @param runalyzeReadiness verified Runalyze-provided readiness score, may be {@code null}
+     * @param sleepHistory      seven-day sleep history excluding the reference date, may be {@code null}
+     * @param hrvHistory        seven-day HRV history excluding the reference date, may be {@code null}
+     */
+    public TrainingMetrics(
+            LocalDate date,
+            SleepMetrics sleep,
+            HrvMetrics hrv,
+            TrainingLoadMetrics load,
+            List<ActivitySummary> recentActivities,
+            Double runalyzeReadiness,
+            SleepHistory sleepHistory,
+            HrvHistory hrvHistory) {
+        this(date, sleep, hrv, load, recentActivities, runalyzeReadiness, sleepHistory, hrvHistory, List.of());
     }
 
     /**
@@ -49,7 +76,7 @@ public record TrainingMetrics(
             HrvMetrics hrv,
             TrainingLoadMetrics load,
             List<ActivitySummary> recentActivities) {
-        this(date, sleep, hrv, load, recentActivities, null, null, null);
+        this(date, sleep, hrv, load, recentActivities, null, null, null, List.of());
     }
 
     /**
@@ -69,7 +96,7 @@ public record TrainingMetrics(
             TrainingLoadMetrics load,
             List<ActivitySummary> recentActivities,
             Double runalyzeReadiness) {
-        this(date, sleep, hrv, load, recentActivities, runalyzeReadiness, null, null);
+        this(date, sleep, hrv, load, recentActivities, runalyzeReadiness, null, null, List.of());
     }
 
     /**

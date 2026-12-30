@@ -26,6 +26,7 @@ import java.util.List;
  * @param scheduleDeviation applied schedule exception deviation, {@code null} when unaffected
  * @param optionalSessions optional sessions, always empty in v1
  * @param generatedAt      generation timestamp
+ * @param activeHealthIssues health disease/injury entries active on the recommendation date, never {@code null}
  */
 public record TrainingRecommendation(
         LocalDate date,
@@ -42,7 +43,8 @@ public record TrainingRecommendation(
         SessionOmission omittedSession,
         ScheduleDeviation scheduleDeviation,
         List<SessionSuggestion> optionalSessions,
-        Instant generatedAt) {
+        Instant generatedAt,
+        List<HealthIssue> activeHealthIssues) {
 
     public TrainingRecommendation {
         rationale = rationale == null ? List.of() : List.copyOf(rationale);
@@ -50,6 +52,7 @@ public record TrainingRecommendation(
         trends = trends == null ? List.of() : List.copyOf(trends);
         missingMetrics = missingMetrics == null ? List.of() : List.copyOf(missingMetrics);
         optionalSessions = optionalSessions == null ? List.of() : List.copyOf(optionalSessions);
+        activeHealthIssues = activeHealthIssues == null ? List.of() : List.copyOf(activeHealthIssues);
         if (restDay && primarySession != null) {
             throw new IllegalArgumentException("Rest day recommendation must not contain a primary session");
         }
@@ -60,5 +63,55 @@ public record TrainingRecommendation(
             throw new IllegalArgumentException(
                     "Recommendation must not contain both a primary session and an omitted session");
         }
+    }
+
+    /**
+     * Returns a copy of this recommendation with a new generation timestamp.
+     *
+     * @param generatedAt generation timestamp, must not be {@code null}
+     * @return recommendation preserving all fields including active health issues
+     */
+    public TrainingRecommendation withGeneratedAt(Instant generatedAt) {
+        return new TrainingRecommendation(
+                date,
+                readiness,
+                readinessScore,
+                readinessSource,
+                restDay,
+                summary,
+                rationale,
+                components,
+                trends,
+                missingMetrics,
+                primarySession,
+                omittedSession,
+                scheduleDeviation,
+                optionalSessions,
+                generatedAt,
+                activeHealthIssues);
+    }
+
+    /**
+     * Creates a recommendation without active health issues.
+     */
+    public TrainingRecommendation(
+            LocalDate date,
+            ReadinessLevel readiness,
+            int readinessScore,
+            ReadinessSource readinessSource,
+            boolean restDay,
+            String summary,
+            List<String> rationale,
+            List<ReadinessComponent> components,
+            List<TrendAssessment> trends,
+            List<MetricGroup> missingMetrics,
+            SessionSuggestion primarySession,
+            SessionOmission omittedSession,
+            ScheduleDeviation scheduleDeviation,
+            List<SessionSuggestion> optionalSessions,
+            Instant generatedAt) {
+        this(date, readiness, readinessScore, readinessSource, restDay, summary, rationale, components,
+                trends, missingMetrics, primarySession, omittedSession, scheduleDeviation, optionalSessions,
+                generatedAt, List.of());
     }
 }
