@@ -1,5 +1,7 @@
 package dev.schaefer.runalyze.mcp.api;
 
+import dev.schaefer.runalyze.mcp.config.ReadinessConfig;
+import dev.schaefer.runalyze.mcp.domain.MetricGroup;
 import dev.schaefer.runalyze.mcp.mcp.McpClient;
 import io.quarkus.arc.ClientProxy;
 import io.quarkus.test.junit.QuarkusTest;
@@ -10,10 +12,12 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.equalTo;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -27,9 +31,14 @@ class DefaultConfigTest {
     @Inject
     McpClient client;
 
+    @Inject
+    ReadinessConfig readinessConfig;
+
     @Test
     void startsWithoutOptionalApiKeyOrFixedClock() {
         assertNotNull(ClientProxy.unwrap(client));
+        assertEquals(0.30, readinessConfig.sleepWeight(), 0.0001);
+        assertEquals(List.of(MetricGroup.SLEEP, MetricGroup.HRV), readinessConfig.requiredMetrics());
         assertTrue(Math.abs(clock.instant().getEpochSecond() - Instant.now().getEpochSecond()) < 60,
                 () -> "clock=" + clock.instant() + ", now=" + Instant.now());
 

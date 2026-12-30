@@ -36,6 +36,7 @@ class RunalyzeMetricsProviderTest {
         TrainingMetrics metrics = provider.loadMetrics(DAY);
 
         assertEquals(DAY, metrics.date());
+        assertNull(metrics.runalyzeReadiness());
         SleepMetrics sleep = metrics.sleep();
         assertNotNull(sleep);
         assertEquals(DAY, sleep.date());
@@ -84,6 +85,7 @@ class RunalyzeMetricsProviderTest {
         assertNull(metrics.sleep());
         assertNull(metrics.hrv());
         assertNull(metrics.load());
+        assertNull(metrics.runalyzeReadiness());
         assertTrue(metrics.recentActivities().isEmpty());
     }
 

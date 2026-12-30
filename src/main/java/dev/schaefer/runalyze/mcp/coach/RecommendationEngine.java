@@ -1,9 +1,14 @@
 package dev.schaefer.runalyze.mcp.coach;
 
+import dev.schaefer.runalyze.mcp.config.ReadinessConfig;
 import dev.schaefer.runalyze.mcp.domain.ActivitySummary;
 import dev.schaefer.runalyze.mcp.domain.HrvMetrics;
 import dev.schaefer.runalyze.mcp.domain.Intensity;
+import dev.schaefer.runalyze.mcp.domain.MetricGroup;
+import dev.schaefer.runalyze.mcp.domain.ReadinessComponent;
+import dev.schaefer.runalyze.mcp.domain.ReadinessComponentType;
 import dev.schaefer.runalyze.mcp.domain.ReadinessLevel;
+import dev.schaefer.runalyze.mcp.domain.ReadinessSource;
 import dev.schaefer.runalyze.mcp.domain.SessionSuggestion;
 import dev.schaefer.runalyze.mcp.domain.SleepMetrics;
 import dev.schaefer.runalyze.mcp.domain.Sport;
@@ -11,6 +16,7 @@ import dev.schaefer.runalyze.mcp.domain.TrainingLoadMetrics;
 import dev.schaefer.runalyze.mcp.domain.TrainingMetrics;
 import dev.schaefer.runalyze.mcp.domain.TrainingRecommendation;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -23,20 +29,33 @@ import java.util.Objects;
  * Derives a daily, cross-sport training recommendation from the available metrics.
  *
  * <p>The engine combines sleep, HRV and training load into a weighted readiness score and maps
- * the result to conservative or ambitious session suggestions. Missing data lowers confidence but
- * never prevents a recommendation.
+ * the result to conservative or ambitious session suggestions. Available components are weighted
+ * and renormalised over the components that are actually present.
  */
 @ApplicationScoped
 public class RecommendationEngine {
 
-    private static final double WEIGHT_SLEEP = 0.30;
-    private static final double WEIGHT_HRV = 0.35;
-    private static final double WEIGHT_LOAD = 0.35;
-
     private static final int NEUTRAL_SCORE = 50;
-    private static final int HIGH_READINESS_THRESHOLD = 80;
-    private static final int MODERATE_READINESS_THRESHOLD = 55;
-    private static final double RECENT_HARD_SESSION_PENALTY = 10.0;
+    private static final ReadinessConfig DEFAULT_CONFIG = ReadinessConfig.defaults();
+
+    private final ReadinessConfig config;
+
+    /**
+     * Creates an engine with the provisional default readiness settings.
+     */
+    public RecommendationEngine() {
+        this.config = DEFAULT_CONFIG;
+    }
+
+    /**
+     * Creates an engine with the given validated readiness configuration.
+     *
+     * @param config readiness configuration, must not be {@code null}
+     */
+    @Inject
+    public RecommendationEngine(ReadinessConfig config) {
+        this.config = config;
+    }
 
     /**
      * Generates a recommendation for the date stored in the metrics snapshot.
@@ -48,28 +67,50 @@ public class RecommendationEngine {
         Objects.requireNonNull(metrics, "metrics must not be null");
 
         List<String> rationale = new ArrayList<>();
-        double weightedScore = 0.0;
-        double totalWeight = 0.0;
+        List<ScoredComponent> scoredComponents = new ArrayList<>();
 
         SleepMetrics sleep = metrics.sleep();
         if (sleep != null && (sleep.durationHours() != null || sleep.qualityScore() != null)) {
-            weightedScore += scoreSleep(sleep, rationale) * WEIGHT_SLEEP;
-            totalWeight += WEIGHT_SLEEP;
+            ComponentScore score = scoreSleep(sleep, rationale);
+            scoredComponents.add(new ScoredComponent(
+                    ReadinessComponentType.SLEEP, score.score(), config.sleepWeight(), score.assessment()));
         }
 
         HrvMetrics hrv = metrics.hrv();
         if (hrv != null && hrv.rmssdMs() != null && hrv.baselineMs() != null && hrv.baselineMs() > 0) {
-            weightedScore += scoreHrv(hrv, rationale) * WEIGHT_HRV;
-            totalWeight += WEIGHT_HRV;
+            ComponentScore score = scoreHrv(hrv, rationale);
+            scoredComponents.add(new ScoredComponent(
+                    ReadinessComponentType.HRV, score.score(), config.hrvWeight(), score.assessment()));
         }
 
         TrainingLoadMetrics load = metrics.load();
         if (load != null && (load.effectiveTsb() != null || load.acwr() != null)) {
-            weightedScore += scoreLoad(load, rationale) * WEIGHT_LOAD;
-            totalWeight += WEIGHT_LOAD;
+            ComponentScore score = scoreLoad(load, rationale);
+            scoredComponents.add(new ScoredComponent(
+                    ReadinessComponentType.TRAINING_LOAD, score.score(), config.loadWeight(), score.assessment()));
         }
 
+        List<MetricGroup> missingMetrics = missingMetrics(metrics, scoredComponents);
+        List<MetricGroup> missingRequired = config.requiredMetrics().stream()
+                .filter(missingMetrics::contains)
+                .toList();
+        if (!missingRequired.isEmpty()) {
+            throw new MissingRequiredMetricsException(missingRequired);
+        }
+
+        Double providedReadiness = metrics.runalyzeReadiness();
+        if (providedReadiness != null && Double.isFinite(providedReadiness)) {
+            return recommendFromRunalyze(
+                    metrics, providedReadiness, missingMetrics);
+        }
+
+        double totalWeight = scoredComponents.stream()
+                .mapToDouble(ScoredComponent::weight)
+                .sum();
         boolean noMetricData = totalWeight == 0.0;
+        double weightedScore = scoredComponents.stream()
+                .mapToDouble(component -> component.score() * component.weight())
+                .sum();
         double rawScore = noMetricData ? NEUTRAL_SCORE : weightedScore / totalWeight;
         rawScore -= recentActivityPenalty(metrics.recentActivities(), metrics.date(), rationale);
 
@@ -78,7 +119,20 @@ public class RecommendationEngine {
 
         if (noMetricData) {
             rationale.add("No sleep, HRV or training load data available; using a conservative default plan.");
+        } else if (!missingMetrics.isEmpty()) {
+            rationale.add("Missing optional metric groups: " + missingLabels(missingMetrics) + ".");
         }
+
+        List<ReadinessComponent> components = noMetricData
+                ? List.of()
+                : scoredComponents.stream()
+                        .map(component -> new ReadinessComponent(
+                                component.type(),
+                                component.score(),
+                                component.weight(),
+                                component.weight() / totalWeight,
+                                component.assessment()))
+                        .toList();
 
         List<SessionSuggestion> sessions = switch (readiness) {
             case LOW -> recoverySessions();
@@ -91,29 +145,93 @@ public class RecommendationEngine {
                 metrics.date(),
                 readiness,
                 score,
+                ReadinessSource.APP_FORMULA,
                 summaryFor(readiness),
                 rationale,
+                components,
+                missingMetrics,
                 sessions,
                 Instant.now());
     }
 
-    private double scoreSleep(SleepMetrics sleep, List<String> rationale) {
+    private TrainingRecommendation recommendFromRunalyze(
+            TrainingMetrics metrics, double providedReadiness, List<MetricGroup> missingMetrics) {
+        int score = (int) Math.round(clamp(providedReadiness, 0.0, 100.0));
+        ReadinessLevel readiness = classify(false, score);
+        List<String> rationale = new ArrayList<>();
+        rationale.add(String.format(Locale.ROOT,
+                "Readiness score %.0f provided by Runalyze.", providedReadiness));
+        if (!missingMetrics.isEmpty()) {
+            rationale.add("Missing optional metric groups: " + missingLabels(missingMetrics) + ".");
+        }
+        List<SessionSuggestion> sessions = switch (readiness) {
+            case LOW -> recoverySessions();
+            case MODERATE -> balancedSessions();
+            case HIGH -> performanceSessions();
+            case UNKNOWN -> conservativeSessions();
+        };
+        return new TrainingRecommendation(
+                metrics.date(),
+                readiness,
+                score,
+                ReadinessSource.RUNALYZE,
+                summaryFor(readiness),
+                rationale,
+                List.of(),
+                missingMetrics,
+                sessions,
+                Instant.now());
+    }
+
+    private List<MetricGroup> missingMetrics(
+            TrainingMetrics metrics, List<ScoredComponent> scoredComponents) {
+        List<MetricGroup> missing = new ArrayList<>();
+        if (scoredComponents.stream().noneMatch(c -> c.type() == ReadinessComponentType.SLEEP)) {
+            missing.add(MetricGroup.SLEEP);
+        }
+        if (scoredComponents.stream().noneMatch(c -> c.type() == ReadinessComponentType.HRV)) {
+            missing.add(MetricGroup.HRV);
+        }
+        if (scoredComponents.stream().noneMatch(c -> c.type() == ReadinessComponentType.TRAINING_LOAD)) {
+            missing.add(MetricGroup.TRAINING_LOAD);
+        }
+        if (metrics.recentActivities().isEmpty()) {
+            missing.add(MetricGroup.ACTIVITIES);
+        }
+        return List.copyOf(missing);
+    }
+
+    private String missingLabels(List<MetricGroup> missing) {
+        return missing.stream()
+                .map(group -> switch (group) {
+                    case SLEEP -> "sleep";
+                    case HRV -> "hrv";
+                    case TRAINING_LOAD -> "training load";
+                    case ACTIVITIES -> "activities";
+                })
+                .reduce((left, right) -> left + ", " + right)
+                .orElse("");
+    }
+
+    private ComponentScore scoreSleep(SleepMetrics sleep, List<String> rationale) {
         Double quality = sleep.qualityScore();
         Double duration = sleep.durationHours();
 
         double score;
+        String assessment;
         if (quality != null && duration != null) {
             score = (clamp(quality, 0.0, 100.0) + durationScore(duration)) / 2.0;
-            rationale.add(String.format(Locale.ROOT,
-                    "Sleep: %.1f h with a quality score of %.0f/100.", duration, quality));
+            assessment = String.format(Locale.ROOT,
+                    "Sleep: %.1f h with a quality score of %.0f/100.", duration, quality);
         } else if (quality != null) {
             score = clamp(quality, 0.0, 100.0);
-            rationale.add(String.format(Locale.ROOT, "Sleep quality: %.0f/100 (duration unknown).", quality));
+            assessment = String.format(Locale.ROOT, "Sleep quality: %.0f/100 (duration unknown).", quality);
         } else {
             score = durationScore(duration);
-            rationale.add(String.format(Locale.ROOT, "Sleep duration: %.1f h (quality unknown).", duration));
+            assessment = String.format(Locale.ROOT, "Sleep duration: %.1f h (quality unknown).", duration);
         }
-        return score;
+        rationale.add(assessment);
+        return new ComponentScore(score, assessment);
     }
 
     private double durationScore(double hours) {
@@ -132,7 +250,7 @@ public class RecommendationEngine {
         return 20.0;
     }
 
-    private double scoreHrv(HrvMetrics hrv, List<String> rationale) {
+    private ComponentScore scoreHrv(HrvMetrics hrv, List<String> rationale) {
         double ratio = hrv.rmssdMs() / hrv.baselineMs();
         double score;
         String assessment;
@@ -152,32 +270,39 @@ public class RecommendationEngine {
             score = 30.0;
             assessment = "clearly below baseline";
         }
-        rationale.add(String.format(Locale.ROOT,
+        String text = String.format(Locale.ROOT,
                 "HRV: rMSSD %.0f ms vs. baseline %.0f ms (ratio %.2f, %s).",
-                hrv.rmssdMs(), hrv.baselineMs(), ratio, assessment));
-        return score;
+                hrv.rmssdMs(), hrv.baselineMs(), ratio, assessment);
+        rationale.add(text);
+        return new ComponentScore(score, text);
     }
 
-    private double scoreLoad(TrainingLoadMetrics load, List<String> rationale) {
+    private ComponentScore scoreLoad(TrainingLoadMetrics load, List<String> rationale) {
         Double tsb = load.effectiveTsb();
         Double acwr = load.acwr();
 
         double sum = 0.0;
         int components = 0;
+        List<String> assessments = new ArrayList<>();
 
         if (tsb != null) {
             sum += tsbScore(tsb);
             components++;
-            rationale.add(String.format(Locale.ROOT,
-                    "Training stress balance (TSB): %+.1f (%s).", tsb, tsbAssessment(tsb)));
+            String text = String.format(Locale.ROOT,
+                    "Training stress balance (TSB): %+.1f (%s).", tsb, tsbAssessment(tsb));
+            rationale.add(text);
+            assessments.add(text);
         }
         if (acwr != null) {
             sum += acwrScore(acwr);
             components++;
-            rationale.add(String.format(Locale.ROOT,
-                    "Acute:chronic workload ratio (ACWR): %.2f (%s).", acwr, acwrAssessment(acwr)));
+            String text = String.format(Locale.ROOT,
+                    "Acute:chronic workload ratio (ACWR): %.2f (%s).", acwr, acwrAssessment(acwr));
+            rationale.add(text);
+            assessments.add(text);
         }
-        return components == 0 ? NEUTRAL_SCORE : sum / components;
+        double score = components == 0 ? NEUTRAL_SCORE : sum / components;
+        return new ComponentScore(score, String.join(" ", assessments));
     }
 
     private double tsbScore(double tsb) {
@@ -247,11 +372,13 @@ public class RecommendationEngine {
         boolean hardSession = activities.stream()
                 .filter(activity -> activity.date() != null)
                 .filter(activity -> !activity.date().isBefore(windowStart) && !activity.date().isAfter(date))
-                .anyMatch(activity -> (activity.durationMinutes() != null && activity.durationMinutes() >= 90)
-                        || (activity.trainingLoad() != null && activity.trainingLoad() >= 100.0));
+                .anyMatch(activity -> (activity.durationMinutes() != null
+                                && activity.durationMinutes() >= config.hardSessionDurationMinutes())
+                        || (activity.trainingLoad() != null
+                                && activity.trainingLoad() >= config.hardSessionLoadThreshold()));
         if (hardSession) {
             rationale.add("High training stimulus within the last 24 hours; readiness score reduced.");
-            return RECENT_HARD_SESSION_PENALTY;
+            return config.hardSessionPenalty();
         }
         return 0.0;
     }
@@ -260,10 +387,10 @@ public class RecommendationEngine {
         if (noMetricData) {
             return ReadinessLevel.UNKNOWN;
         }
-        if (score >= HIGH_READINESS_THRESHOLD) {
+        if (score >= config.highThreshold()) {
             return ReadinessLevel.HIGH;
         }
-        if (score >= MODERATE_READINESS_THRESHOLD) {
+        if (score >= config.moderateThreshold()) {
             return ReadinessLevel.MODERATE;
         }
         return ReadinessLevel.LOW;
@@ -345,5 +472,12 @@ public class RecommendationEngine {
 
     private double clamp(double value, double min, double max) {
         return Math.max(min, Math.min(max, value));
+    }
+
+    private record ComponentScore(double score, String assessment) {
+    }
+
+    private record ScoredComponent(
+            ReadinessComponentType type, double score, double weight, String assessment) {
     }
 }
