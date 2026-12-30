@@ -50,7 +50,7 @@ class RecommendationEngineTest {
         assertTrue(recommendation.readinessScore() < 55);
         assertFalse(recommendation.restDay());
         assertEquals(Sport.RUNNING, recommendation.primarySession().sport());
-        assertEquals(Intensity.EASY, recommendation.primarySession().dose().intensity());
+        assertEquals(Intensity.RECOVERY, recommendation.primarySession().dose().intensity());
         assertTrue(recommendation.optionalSessions().isEmpty());
         assertFalse(recommendation.rationale().isEmpty());
         assertNotNull(recommendation.generatedAt());
@@ -101,7 +101,7 @@ class RecommendationEngineTest {
         assertEquals(50, recommendation.readinessScore());
         assertEquals(List.of(MetricGroup.SLEEP, MetricGroup.HRV, MetricGroup.TRAINING_LOAD,
                 MetricGroup.ACTIVITIES), recommendation.missingMetrics());
-        assertEquals(5, recommendation.rationale().size());
+        assertEquals(6, recommendation.rationale().size());
         assertTrue(recommendation.rationale().get(0).contains("No sleep, HRV or training load data"));
         assertTrue(recommendation.rationale().stream()
                 .anyMatch(reason -> reason.contains("Sleep trend unavailable")));

@@ -5,11 +5,13 @@ import dev.schaefer.runalyze.mcp.domain.Intensity;
 import dev.schaefer.runalyze.mcp.domain.KettlebellDose;
 import dev.schaefer.runalyze.mcp.domain.RunningDose;
 import dev.schaefer.runalyze.mcp.domain.RunningWorkoutType;
+import dev.schaefer.runalyze.mcp.domain.SessionDose;
 import dev.schaefer.runalyze.mcp.domain.SessionSuggestion;
 import dev.schaefer.runalyze.mcp.domain.Sport;
 import dev.schaefer.runalyze.mcp.domain.YogaDose;
 import dev.schaefer.runalyze.mcp.domain.YogaFocus;
 
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -38,26 +40,23 @@ public final class DefaultBaseline {
     public static SessionSuggestion templateFor(Sport sport) {
         Objects.requireNonNull(sport, "sport must not be null");
         return switch (sport) {
-            case RUNNING -> new SessionSuggestion(
-                    Sport.RUNNING,
-                    "Aerobic base run",
+            case RUNNING -> unchanged(Sport.RUNNING, "Aerobic base run",
                     "Steady zone 2 run at a conversational pace.",
                     new RunningDose(45, Intensity.EASY, RunningWorkoutType.AEROBIC_BASE));
-            case KETTLEBELL -> new SessionSuggestion(
-                    Sport.KETTLEBELL,
-                    "Kettlebell strength circuit",
+            case KETTLEBELL -> unchanged(Sport.KETTLEBELL, "Kettlebell strength circuit",
                     "Swings, goblet squats, presses and carries at RPE 6-7.",
                     new KettlebellDose(25, Intensity.MODERATE, 4, 240));
-            case BODYWEIGHT -> new SessionSuggestion(
-                    Sport.BODYWEIGHT,
-                    "Bodyweight core and mobility",
+            case BODYWEIGHT -> unchanged(Sport.BODYWEIGHT, "Bodyweight core and mobility",
                     "Core stability, glute activation and a short mobility routine.",
                     new BodyweightDose(15, Intensity.EASY, 3, 10));
-            case YOGA -> new SessionSuggestion(
-                    Sport.YOGA,
-                    "Restorative yoga and mobility",
+            case YOGA -> unchanged(Sport.YOGA, "Restorative yoga and mobility",
                     "Gentle yoga flow, hip openers and breathing exercises to support recovery.",
                     new YogaDose(25, Intensity.RECOVERY, YogaFocus.MOBILITY));
         };
+    }
+
+    private static SessionSuggestion unchanged(
+            Sport sport, String title, String description, SessionDose dose) {
+        return new SessionSuggestion(sport, title, description, dose, dose, List.of());
     }
 }
