@@ -52,6 +52,7 @@ class DefaultConfigTest {
                 () -> "clock=" + clock.instant() + ", now=" + Instant.now());
 
         given()
+                .header("Authorization", "Bearer test-coach-token")
                 .when().post("/api/coach/trigger")
                 .then()
                 .statusCode(503)

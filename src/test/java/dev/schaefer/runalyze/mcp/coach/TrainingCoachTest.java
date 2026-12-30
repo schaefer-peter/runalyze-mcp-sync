@@ -1,67 +1,112 @@
 package dev.schaefer.runalyze.mcp.coach;
 
+import dev.schaefer.runalyze.mcp.config.CoachDataDirectory;
 import dev.schaefer.runalyze.mcp.domain.HrvMetrics;
 import dev.schaefer.runalyze.mcp.domain.MetricGroup;
 import dev.schaefer.runalyze.mcp.domain.ReadinessLevel;
+import dev.schaefer.runalyze.mcp.domain.ReadinessSource;
 import dev.schaefer.runalyze.mcp.domain.SleepMetrics;
 import dev.schaefer.runalyze.mcp.domain.TrainingMetrics;
 import dev.schaefer.runalyze.mcp.domain.TrainingRecommendation;
 import dev.schaefer.runalyze.mcp.mcp.McpClientException;
+import dev.schaefer.runalyze.mcp.storage.LatestRecommendationStore;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TrainingCoachTest {
 
     private static final ZoneId BERLIN = ZoneId.of("Europe/Berlin");
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-29T23:30:00Z"), ZoneId.of("UTC"));
 
+    @TempDir
+    Path tempDir;
+
     @Test
-    void loadsMetricsForTodayInConfiguredTimezone() {
+    void loadsMetricsForTodayInConfiguredTimezoneAndPersistsRecommendation() {
         AtomicReference<LocalDate> requestedDate = new AtomicReference<>();
         MetricsProvider provider = date -> {
             requestedDate.set(date);
             return completeMetrics(date);
         };
-        TrainingCoach coach = new TrainingCoach(provider, new RecommendationEngine(), CLOCK, BERLIN);
+        LatestRecommendationStore store = newStore();
+        TrainingCoach coach = new TrainingCoach(
+                provider, new RecommendationEngine(), CLOCK, BERLIN, store);
 
         TrainingRecommendation recommendation = coach.generateDailyRecommendation();
 
         assertEquals(LocalDate.of(2026, 12, 30), requestedDate.get());
         assertEquals(requestedDate.get(), recommendation.date());
         assertEquals(ReadinessLevel.HIGH, recommendation.readiness());
+        assertEquals(Optional.of(recommendation), coach.latestRecommendation());
+        assertEquals(Optional.of(recommendation), newStore().loadLatest());
     }
 
     @Test
-    void preventsPublicationWhenRequiredMetricsAreMissing() {
+    void preventsPublicationAndKeepsStoredRecommendationWhenRequiredMetricsAreMissing() {
+        LatestRecommendationStore store = newStore();
+        TrainingRecommendation previous = previousRecommendation();
+        store.save(previous);
         MetricsProvider provider = date -> TrainingMetrics.empty(date);
-        TrainingCoach coach = new TrainingCoach(provider, new RecommendationEngine(), CLOCK, BERLIN);
+        TrainingCoach coach = new TrainingCoach(provider, new RecommendationEngine(), CLOCK, BERLIN, store);
 
         MissingRequiredMetricsException exception = assertThrows(
                 MissingRequiredMetricsException.class, coach::generateDailyRecommendation);
 
         assertEquals(List.of(MetricGroup.SLEEP, MetricGroup.HRV), exception.missingMetrics());
+        assertEquals(Optional.of(previous), coach.latestRecommendation());
     }
 
     @Test
-    void propagatesIntegrationFailureInsteadOfTreatingItAsMissingData() {
+    void propagatesIntegrationFailureAndKeepsStoredRecommendation() {
+        LatestRecommendationStore store = newStore();
+        TrainingRecommendation previous = previousRecommendation();
+        store.save(previous);
         MetricsProvider provider = date -> {
             throw new McpClientException("Runalyze MCP tool 'get_sleep_summary' returned an error");
         };
-        TrainingCoach coach = new TrainingCoach(provider, new RecommendationEngine(), CLOCK, BERLIN);
+        TrainingCoach coach = new TrainingCoach(provider, new RecommendationEngine(), CLOCK, BERLIN, store);
 
         McpClientException exception = assertThrows(
                 McpClientException.class, coach::generateDailyRecommendation);
 
         assertEquals("Runalyze MCP tool 'get_sleep_summary' returned an error", exception.getMessage());
+        assertEquals(Optional.of(previous), coach.latestRecommendation());
+        assertTrue(store.loadLatest().isPresent());
+    }
+
+    private LatestRecommendationStore newStore() {
+        return new LatestRecommendationStore(new CoachDataDirectory(tempDir));
+    }
+
+    private TrainingRecommendation previousRecommendation() {
+        return new TrainingRecommendation(
+                LocalDate.of(2026, 12, 29),
+                ReadinessLevel.MODERATE,
+                70,
+                ReadinessSource.APP_FORMULA,
+                false,
+                "Previous recommendation",
+                List.of("Previous rationale"),
+                List.of(),
+                List.of(),
+                List.of(),
+                null,
+                null,
+                List.of(),
+                Instant.parse("2026-12-29T06:00:00Z"));
     }
 
     private TrainingMetrics completeMetrics(LocalDate date) {

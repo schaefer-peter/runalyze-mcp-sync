@@ -31,6 +31,7 @@ class DoseAdjustmentOmissionApiTest {
     @Test
     void lowReadinessOmissionKeepsRestDayFalseAndExposesStructuredOmission() {
         given()
+                .header("Authorization", "Bearer test-coach-token")
                 .when().post("/api/coach/trigger")
                 .then()
                 .statusCode(200)

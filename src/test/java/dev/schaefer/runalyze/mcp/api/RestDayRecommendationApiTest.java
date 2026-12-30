@@ -31,6 +31,7 @@ class RestDayRecommendationApiTest {
     @Test
     void configuredRestDayProducesRestDayRecommendationWithReadinessAndRationale() {
         given()
+                .header("Authorization", "Bearer test-coach-token")
                 .when().post("/api/coach/trigger")
                 .then()
                 .statusCode(200)
