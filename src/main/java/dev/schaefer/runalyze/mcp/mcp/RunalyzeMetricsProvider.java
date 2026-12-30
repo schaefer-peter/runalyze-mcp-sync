@@ -2,10 +2,13 @@ package dev.schaefer.runalyze.mcp.mcp;
 
 import dev.schaefer.runalyze.mcp.coach.MetricsProvider;
 import dev.schaefer.runalyze.mcp.domain.ActivitySummary;
+import dev.schaefer.runalyze.mcp.domain.HrvHistory;
 import dev.schaefer.runalyze.mcp.domain.HrvMetrics;
+import dev.schaefer.runalyze.mcp.domain.SleepHistory;
 import dev.schaefer.runalyze.mcp.domain.SleepMetrics;
 import dev.schaefer.runalyze.mcp.domain.TrainingLoadMetrics;
 import dev.schaefer.runalyze.mcp.domain.TrainingMetrics;
+import dev.schaefer.runalyze.mcp.domain.TrendWindow;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import tools.jackson.databind.JsonNode;
@@ -20,11 +23,13 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
 
 /**
  * Runalyze-backed implementation of {@link MetricsProvider}.
@@ -68,17 +73,30 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
     public TrainingMetrics loadMetrics(LocalDate date) {
         Objects.requireNonNull(date, "date must not be null");
 
+        LocalDate historyStart = TrendWindow.start(date);
+        LocalDate historyEnd = TrendWindow.end(date);
+
         JsonNode sleepRoot = callTool(TOOL_GET_SLEEP_SUMMARY, dateRangeArguments(date, date));
         JsonNode hrvRoot = callTool(TOOL_GET_HRV_TREND, dateRangeArguments(date, date));
+        JsonNode sleepHistoryRoot = callTool(
+                TOOL_GET_SLEEP_SUMMARY, dateRangeArguments(historyStart, historyEnd));
+        JsonNode hrvHistoryRoot = callTool(
+                TOOL_GET_HRV_TREND, dateRangeArguments(historyStart, historyEnd));
         JsonNode calculationsRoot = callTool(TOOL_GET_CALCULATIONS, Map.of());
         JsonNode activitiesRoot = callTool(TOOL_GET_ACTIVITIES, activityArguments(date));
 
         SleepMetrics sleep = mapSleep(sleepRoot, date);
         HrvMetrics hrv = mapHrv(hrvRoot, calculationsRoot, date);
+        SleepHistory sleepHistory = mapSleepHistory(sleepHistoryRoot, historyStart, historyEnd);
+        HrvHistory hrvHistory = mapHrvHistory(
+                hrvHistoryRoot, calculationsRoot, historyStart, historyEnd);
         TrainingLoadMetrics load = mapLoad(calculationsRoot, date);
         List<ActivitySummary> activities = mapActivities(activitiesRoot, date);
 
-        return new TrainingMetrics(date, sleep, hrv, load, activities);
+        // The captured get_calculations schema exposes no readiness value, so no
+        // Runalyze-provided readiness score is invented here.
+        return new TrainingMetrics(
+                date, sleep, hrv, load, activities, null, sleepHistory, hrvHistory);
     }
 
     private JsonNode callTool(String toolName, Map<String, Object> arguments) {
@@ -125,6 +143,81 @@ public class RunalyzeMetricsProvider implements MetricsProvider {
         return longestDuration == null
                 ? null
                 : new SleepMetrics(targetDate, longestDuration / 60.0, longestQuality);
+    }
+
+    private SleepHistory mapSleepHistory(
+            JsonNode root, LocalDate windowStart, LocalDate windowEnd) {
+        JsonNode items = requireItems(root, TOOL_GET_SLEEP_SUMMARY);
+        Map<LocalDate, Double> longestDurationByDate = new TreeMap<>();
+        Map<LocalDate, Double> qualityByDate = new LinkedHashMap<>();
+        for (JsonNode item : items) {
+            requireObject(item, TOOL_GET_SLEEP_SUMMARY);
+            LocalDate date = itemDate(item, TOOL_GET_SLEEP_SUMMARY);
+            if (date.isBefore(windowStart) || date.isAfter(windowEnd)) {
+                continue;
+            }
+            if (requiredBoolean(item, "is_nap", TOOL_GET_SLEEP_SUMMARY)) {
+                continue;
+            }
+            Double durationMinutes = requiredDouble(item, "duration", TOOL_GET_SLEEP_SUMMARY);
+            String unit = requiredString(item, "unit", TOOL_GET_SLEEP_SUMMARY);
+            if (!"min".equalsIgnoreCase(unit)) {
+                throw McpJson.invalidResponse(TOOL_GET_SLEEP_SUMMARY);
+            }
+            Double quality = optionalDouble(item, "quality", TOOL_GET_SLEEP_SUMMARY);
+            Double existing = longestDurationByDate.get(date);
+            if (existing == null || durationMinutes > existing) {
+                longestDurationByDate.put(date, durationMinutes);
+                qualityByDate.put(date, quality);
+            }
+        }
+        List<SleepMetrics> nights = new ArrayList<>();
+        for (Map.Entry<LocalDate, Double> entry : longestDurationByDate.entrySet()) {
+            nights.add(new SleepMetrics(
+                    entry.getKey(), entry.getValue() / 60.0, qualityByDate.get(entry.getKey())));
+        }
+        nights.sort(Comparator.comparing(SleepMetrics::date));
+        return new SleepHistory(windowStart, windowEnd, nights);
+    }
+
+    private HrvHistory mapHrvHistory(
+            JsonNode hrvRoot,
+            JsonNode calculationsRoot,
+            LocalDate windowStart,
+            LocalDate windowEnd) {
+        JsonNode items = requireItems(hrvRoot, TOOL_GET_HRV_TREND);
+        Map<LocalDate, HrvMeasurement> bestByDate = new TreeMap<>();
+        for (JsonNode item : items) {
+            requireObject(item, TOOL_GET_HRV_TREND);
+            LocalDate date = itemDate(item, TOOL_GET_HRV_TREND);
+            if (date.isBefore(windowStart) || date.isAfter(windowEnd)) {
+                continue;
+            }
+            String metric = requiredString(item, "metric", TOOL_GET_HRV_TREND);
+            if (!"rmssd".equalsIgnoreCase(metric)) {
+                continue;
+            }
+            String measurementType = optionalString(item, "measurement_type", TOOL_GET_HRV_TREND);
+            Double value = optionalDouble(item, "hrv", TOOL_GET_HRV_TREND);
+            if (value == null) {
+                throw McpJson.invalidResponse(TOOL_GET_HRV_TREND);
+            }
+            String unit = optionalString(item, "unit", TOOL_GET_HRV_TREND);
+            Double rmssdMs = toMilliseconds(value, unit, TOOL_GET_HRV_TREND);
+            HrvMeasurement candidate = new HrvMeasurement(
+                    rmssdMs, measurementPriority(measurementType), itemTimestamp(item));
+            HrvMeasurement current = bestByDate.get(date);
+            if (current == null || candidate.isBetterThan(current)) {
+                bestByDate.put(date, candidate);
+            }
+        }
+        List<HrvMetrics> measurements = new ArrayList<>();
+        for (Map.Entry<LocalDate, HrvMeasurement> entry : bestByDate.entrySet()) {
+            measurements.add(new HrvMetrics(entry.getKey(), entry.getValue().rmssdMs(), null));
+        }
+        measurements.sort(Comparator.comparing(HrvMetrics::date));
+        Double baseline = optionalDouble(calculationsRoot, "hrvBaseline", TOOL_GET_CALCULATIONS);
+        return new HrvHistory(windowStart, windowEnd, baseline, measurements);
     }
 
     private HrvMetrics mapHrv(JsonNode hrvRoot, JsonNode calculationsRoot, LocalDate targetDate) {

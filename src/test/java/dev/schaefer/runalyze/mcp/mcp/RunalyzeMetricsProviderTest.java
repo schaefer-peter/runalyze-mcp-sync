@@ -1,7 +1,9 @@
 package dev.schaefer.runalyze.mcp.mcp;
 
 import dev.schaefer.runalyze.mcp.domain.ActivitySummary;
+import dev.schaefer.runalyze.mcp.domain.HrvHistory;
 import dev.schaefer.runalyze.mcp.domain.HrvMetrics;
+import dev.schaefer.runalyze.mcp.domain.SleepHistory;
 import dev.schaefer.runalyze.mcp.domain.SleepMetrics;
 import dev.schaefer.runalyze.mcp.domain.TrainingLoadMetrics;
 import dev.schaefer.runalyze.mcp.domain.TrainingMetrics;
@@ -11,6 +13,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,6 +39,7 @@ class RunalyzeMetricsProviderTest {
         TrainingMetrics metrics = provider.loadMetrics(DAY);
 
         assertEquals(DAY, metrics.date());
+        assertNull(metrics.runalyzeReadiness());
         SleepMetrics sleep = metrics.sleep();
         assertNotNull(sleep);
         assertEquals(DAY, sleep.date());
@@ -60,14 +64,83 @@ class RunalyzeMetricsProviderTest {
                 new ActivitySummary(1001L, DAY.minusDays(1), "Running", 43, 8.1, null)),
                 metrics.recentActivities());
 
-        assertEquals(Map.of("start_date", "2026-12-29", "end_date", "2026-12-29"),
-                client.argumentsFor("get_sleep_summary"));
-        assertEquals(Map.of("start_date", "2026-12-29", "end_date", "2026-12-29"),
-                client.argumentsFor("get_hrv_trend"));
+        assertNotNull(metrics.sleepHistory());
+        assertEquals(DAY.minusDays(7), metrics.sleepHistory().windowStart());
+        assertEquals(DAY.minusDays(1), metrics.sleepHistory().windowEnd());
+        assertEquals(5, metrics.sleepHistory().nights().size());
+        assertTrue(metrics.sleepHistory().nights().stream()
+                .noneMatch(night -> night.date().equals(DAY)));
+        assertNotNull(metrics.hrvHistory());
+        assertEquals(55.0, metrics.hrvHistory().baselineMs(), 0.0001);
+        assertEquals(6, metrics.hrvHistory().measurements().size());
+        assertTrue(metrics.hrvHistory().measurements().stream()
+                .noneMatch(item -> item.date().equals(DAY)));
+
+        assertEquals(List.of(
+                Map.of("start_date", "2026-12-29", "end_date", "2026-12-29"),
+                Map.of("start_date", "2026-12-22", "end_date", "2026-12-28")),
+                client.argumentsForAll("get_sleep_summary"));
+        assertEquals(List.of(
+                Map.of("start_date", "2026-12-29", "end_date", "2026-12-29"),
+                Map.of("start_date", "2026-12-22", "end_date", "2026-12-28")),
+                client.argumentsForAll("get_hrv_trend"));
         assertEquals(Map.of(), client.argumentsFor("get_calculations"));
         assertEquals(
                 Map.of("start_date", "2026-12-28", "end_date", "2026-12-29", "limit", 50),
                 client.argumentsFor("get_activities"));
+    }
+
+    @Test
+    void loadsSevenCompletedDaysBeforeTodayAndExcludesTodayFromHistory() {
+        CapturingClient client = new CapturingClient(Map.of(
+                "get_sleep_summary", "{\"items\":["
+                        + sleepItem("2026-12-21", 600, 90, false) + ","
+                        + sleepItem("2026-12-22", 420, 80, false) + ","
+                        + sleepItem("2026-12-24", 480, 90, false) + ","
+                        + sleepItem("2026-12-28", 390, 70, false) + ","
+                        + sleepItem("2026-12-28", 120, 60, true) + ","
+                        + sleepItem("2026-12-29", 444, 78, false) + "]}",
+                "get_hrv_trend", "{\"items\":["
+                        + hrvItem("2026-12-21", 70.0) + ","
+                        + hrvItem("2026-12-22", 56.0) + ","
+                        + hrvItem("2026-12-23", 58.0) + ","
+                        + hrvItem("2026-12-29", 52.0) + "]}",
+                "get_calculations", "{\"hrvBaseline\":55.0}",
+                "get_activities", "{\"items\":[]}"));
+        RunalyzeMetricsProvider provider = new RunalyzeMetricsProvider(client, FIXED_CLOCK, BERLIN);
+
+        TrainingMetrics metrics = provider.loadMetrics(DAY);
+
+        SleepHistory sleepHistory = metrics.sleepHistory();
+        assertNotNull(sleepHistory);
+        assertEquals(DAY.minusDays(7), sleepHistory.windowStart());
+        assertEquals(DAY.minusDays(1), sleepHistory.windowEnd());
+        assertEquals(List.of(
+                new SleepMetrics(DAY.minusDays(7), 7.0, 80.0),
+                new SleepMetrics(DAY.minusDays(5), 8.0, 90.0),
+                new SleepMetrics(DAY.minusDays(1), 6.5, 70.0)),
+                sleepHistory.nights());
+        assertTrue(sleepHistory.nights().stream().noneMatch(night -> night.date().equals(DAY)));
+
+        HrvHistory hrvHistory = metrics.hrvHistory();
+        assertNotNull(hrvHistory);
+        assertEquals(DAY.minusDays(7), hrvHistory.windowStart());
+        assertEquals(DAY.minusDays(1), hrvHistory.windowEnd());
+        assertEquals(55.0, hrvHistory.baselineMs(), 0.0001);
+        assertEquals(List.of(
+                new HrvMetrics(DAY.minusDays(7), 56.0, null),
+                new HrvMetrics(DAY.minusDays(6), 58.0, null)),
+                hrvHistory.measurements());
+        assertTrue(hrvHistory.measurements().stream().noneMatch(item -> item.date().equals(DAY)));
+
+        assertEquals(List.of(
+                Map.of("start_date", "2026-12-29", "end_date", "2026-12-29"),
+                Map.of("start_date", "2026-12-22", "end_date", "2026-12-28")),
+                client.argumentsForAll("get_sleep_summary"));
+        assertEquals(List.of(
+                Map.of("start_date", "2026-12-29", "end_date", "2026-12-29"),
+                Map.of("start_date", "2026-12-22", "end_date", "2026-12-28")),
+                client.argumentsForAll("get_hrv_trend"));
     }
 
     @Test
@@ -84,6 +157,7 @@ class RunalyzeMetricsProviderTest {
         assertNull(metrics.sleep());
         assertNull(metrics.hrv());
         assertNull(metrics.load());
+        assertNull(metrics.runalyzeReadiness());
         assertTrue(metrics.recentActivities().isEmpty());
     }
 
@@ -306,10 +380,20 @@ class RunalyzeMetricsProviderTest {
         return new CapturingClient(responses);
     }
 
+    private String sleepItem(String date, int duration, int quality, boolean nap) {
+        return "{\"date\":\"" + date + "\",\"duration\":" + duration
+                + ",\"quality\":" + quality + ",\"unit\":\"min\",\"is_nap\":" + nap + "}";
+    }
+
+    private String hrvItem(String date, double rmssd) {
+        return "{\"date\":\"" + date + "\",\"metric\":\"RMSSD\",\"measurement_type\":\"asleep\","
+                + "\"hrv\":" + rmssd + ",\"unit\":\"ms\"}";
+    }
+
     private static final class CapturingClient implements McpClient {
 
         private final Map<String, String> responses;
-        private final Map<String, Map<String, Object>> calls = new LinkedHashMap<>();
+        private final Map<String, List<Map<String, Object>>> calls = new LinkedHashMap<>();
 
         private CapturingClient(Map<String, String> responses) {
             this.responses = responses;
@@ -317,7 +401,8 @@ class RunalyzeMetricsProviderTest {
 
         @Override
         public String callTool(String toolName, Map<String, Object> arguments) {
-            calls.put(toolName, arguments == null ? Map.of() : Map.copyOf(arguments));
+            calls.computeIfAbsent(toolName, ignored -> new ArrayList<>())
+                    .add(arguments == null ? Map.of() : Map.copyOf(arguments));
             String response = responses.get(toolName);
             if (response == null) {
                 throw new McpClientException("Unexpected tool call: " + toolName);
@@ -326,7 +411,12 @@ class RunalyzeMetricsProviderTest {
         }
 
         private Map<String, Object> argumentsFor(String toolName) {
-            return calls.get(toolName);
+            List<Map<String, Object>> recorded = calls.get(toolName);
+            return recorded == null || recorded.isEmpty() ? null : recorded.get(0);
+        }
+
+        private List<Map<String, Object>> argumentsForAll(String toolName) {
+            return List.copyOf(calls.getOrDefault(toolName, List.of()));
         }
     }
 }

@@ -1,25 +1,31 @@
 package dev.schaefer.runalyze.mcp.api;
 
 import dev.schaefer.runalyze.mcp.mcp.McpClientException;
-import jakarta.ws.rs.core.MediaType;
+import jakarta.inject.Inject;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.ext.ExceptionMapper;
 import jakarta.ws.rs.ext.Provider;
-
-import java.time.Instant;
+import org.jboss.logging.Logger;
 
 /**
- * Maps failures of the Runalyze MCP client to HTTP 503 responses.
+ * Maps failures of the Runalyze MCP client to sanitised HTTP 503 responses.
  */
 @Provider
 public class McpClientExceptionMapper implements ExceptionMapper<McpClientException> {
 
+    private static final Logger LOG = Logger.getLogger(McpClientExceptionMapper.class);
+
+    private final ApiErrors errors;
+
+    @Inject
+    public McpClientExceptionMapper(ApiErrors errors) {
+        this.errors = errors;
+    }
+
     @Override
     public Response toResponse(McpClientException exception) {
-        ApiError error = new ApiError("MCP_UNAVAILABLE", exception.getMessage(), Instant.now());
-        return Response.status(Response.Status.SERVICE_UNAVAILABLE)
-                .type(MediaType.APPLICATION_JSON)
-                .entity(error)
-                .build();
+        String detail = "class=" + exception.getClass().getSimpleName()
+                + " message=" + exception.getMessage();
+        return errors.failure(LOG, Response.Status.SERVICE_UNAVAILABLE, "MCP_UNAVAILABLE", detail);
     }
 }
