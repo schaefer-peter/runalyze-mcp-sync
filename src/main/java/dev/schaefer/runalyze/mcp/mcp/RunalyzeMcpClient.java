@@ -266,11 +266,27 @@ public class RunalyzeMcpClient implements McpClient {
             return false;
         }
         String normalized = host.toLowerCase(Locale.ROOT);
-        return "localhost".equals(normalized)
-                || "::1".equals(normalized)
-                || "[::1]".equals(normalized)
-                || "127.0.0.1".equals(normalized)
-                || normalized.startsWith("127.");
+        if ("localhost".equals(normalized) || "::1".equals(normalized) || "[::1]".equals(normalized)) {
+            return true;
+        }
+        String[] octets = normalized.split("\\.", -1);
+        if (octets.length != 4 || !"127".equals(octets[0])) {
+            return false;
+        }
+        for (int i = 1; i < octets.length; i++) {
+            if (octets[i].isEmpty() || octets[i].length() > 3) {
+                return false;
+            }
+            for (int j = 0; j < octets[i].length(); j++) {
+                if (!Character.isDigit(octets[i].charAt(j))) {
+                    return false;
+                }
+            }
+            if (Integer.parseInt(octets[i]) > 255) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private McpClientException translateFailure(String action, Throwable error) {
