@@ -1,9 +1,6 @@
 services:
   runalyze-mcp-sync:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: runalyze-mcp-sync:latest
+    image: ghcr.io/schaefer-peter/runalyze-mcp-sync:latest
     container_name: runalyze-mcp-sync
     restart: unless-stopped
     ports:
