@@ -5,7 +5,6 @@ import dev.schaefer.runalyze.mcp.domain.Sport;
 import java.time.DayOfWeek;
 import java.util.Collections;
 import java.util.EnumMap;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -88,23 +87,13 @@ public final class WeeklyRhythm {
         return Optional.ofNullable(trainingDays.get(day));
     }
 
-    /**
-     * Returns all configured training days without rest days.
-     *
-     * @return immutable map of weekdays to configured sports
-     */
-    public Map<DayOfWeek, Sport> trainingDays() {
-        return Collections.unmodifiableMap(new EnumMap<>(trainingDays));
-    }
-
     private static Optional<Sport> parseSport(DayOfWeek day, String rawValue) {
         String value = rawValue == null ? "" : rawValue.trim();
         if (value.isEmpty() || value.equalsIgnoreCase(REST)) {
             return Optional.empty();
         }
-        String normalized = value.toUpperCase(Locale.ROOT).replace('-', '_').replace(' ', '_');
         try {
-            return Optional.of(Sport.valueOf(normalized));
+            return Optional.of(Sport.parse(value));
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException(
                     "Unknown sport '" + rawValue + "' for weekly rhythm day " + day + " (expected one of "

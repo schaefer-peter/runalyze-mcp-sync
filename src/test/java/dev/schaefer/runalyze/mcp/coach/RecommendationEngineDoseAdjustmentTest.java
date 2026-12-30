@@ -45,7 +45,7 @@ class RecommendationEngineDoseAdjustmentTest {
 
     @Test
     void reducesRunningDoseForLowReadinessAndExposesBaselineAndReason() {
-        RecommendationEngine engine = new RecommendationEngine(
+        RecommendationEngine engine = TestEngines.engine(
                 ReadinessConfig.defaults(),
                 WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "running")), CoachLanguage.ENGLISH);
 
@@ -78,7 +78,7 @@ class RecommendationEngineDoseAdjustmentTest {
 
     @Test
     void omitsSessionForLowReadinessWhenConfiguredWhileKeepingRestDayFalse() {
-        RecommendationEngine engine = new RecommendationEngine(
+        RecommendationEngine engine = TestEngines.engine(
                 ReadinessConfig.defaults(),
                 WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "running")),
                 new DoseAdjustmentConfig(LowReadinessAction.OMIT), CoachLanguage.ENGLISH);
@@ -106,8 +106,8 @@ class RecommendationEngineDoseAdjustmentTest {
     }
 
     @Test
-    void omissionConfigurationDoesNotOmitModerateHighOrUnknownSessions() {
-        RecommendationEngine engine = new RecommendationEngine(
+    void omissionConfigurationDoesNotOmitModerateOrHighSessions() {
+        RecommendationEngine engine = TestEngines.engine(
                 ReadinessConfig.defaults(),
                 WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "running")),
                 new DoseAdjustmentConfig(LowReadinessAction.OMIT), CoachLanguage.ENGLISH);
@@ -118,22 +118,11 @@ class RecommendationEngineDoseAdjustmentTest {
             assertNotNull(recommendation.primarySession());
             assertNull(recommendation.omittedSession());
         }
-
-        RecommendationEngine unknownEngine = new RecommendationEngine(
-                new ReadinessConfig(
-                        0.30, 0.35, 0.35, 0.10, 0.10,
-                        80, 55, 10.0, 90, 100.0, 4, List.of()),
-                WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "running")),
-                new DoseAdjustmentConfig(LowReadinessAction.OMIT), CoachLanguage.ENGLISH);
-        TrainingRecommendation unknown = unknownEngine.recommend(TrainingMetrics.empty(DAY));
-        assertEquals(ReadinessLevel.UNKNOWN, unknown.readiness());
-        assertNotNull(unknown.primarySession());
-        assertNull(unknown.omittedSession());
     }
 
     @Test
     void doseAdjustmentTransparencySurvivesJsonSerializationRoundTrip() {
-        RecommendationEngine reduceEngine = new RecommendationEngine(
+        RecommendationEngine reduceEngine = TestEngines.engine(
                 ReadinessConfig.defaults(),
                 WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "running")), CoachLanguage.ENGLISH);
         JsonMapper mapper = new JsonMapper();
@@ -147,7 +136,7 @@ class RecommendationEngineDoseAdjustmentTest {
         assertEquals(AdjustmentReasonCode.LOW_READINESS_REDUCED_DOSE,
                 restoredSession.adjustmentReasons().get(0).code());
 
-        RecommendationEngine omitEngine = new RecommendationEngine(
+        RecommendationEngine omitEngine = TestEngines.engine(
                 ReadinessConfig.defaults(),
                 WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "running")),
                 new DoseAdjustmentConfig(LowReadinessAction.OMIT), CoachLanguage.ENGLISH);
@@ -163,7 +152,7 @@ class RecommendationEngineDoseAdjustmentTest {
 
     @Test
     void keepsModerateAndHighWithinBaselineWithoutUpwardAdjustmentsForEverySport() {
-        RecommendationEngine engine = new RecommendationEngine(
+        RecommendationEngine engine = TestEngines.engine(
                 ReadinessConfig.defaults(),
                 WeeklyRhythm.parse(Map.of(
                         DayOfWeek.MONDAY, "running",
@@ -188,7 +177,7 @@ class RecommendationEngineDoseAdjustmentTest {
 
     @Test
     void appliesSportSpecificDiscreteReductionsWithoutSubstitutingSport() {
-        RecommendationEngine engine = new RecommendationEngine(
+        RecommendationEngine engine = TestEngines.engine(
                 ReadinessConfig.defaults(),
                 WeeklyRhythm.parse(Map.of(
                         DayOfWeek.MONDAY, "running",
@@ -243,7 +232,7 @@ class RecommendationEngineDoseAdjustmentTest {
 
     @Test
     void appliesSameDiscreteDoseForDifferentScoresWithinSameReadinessLevel() {
-        RecommendationEngine engine = new RecommendationEngine(
+        RecommendationEngine engine = TestEngines.engine(
                 ReadinessConfig.defaults(),
                 WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "running")), CoachLanguage.ENGLISH);
 
@@ -262,8 +251,31 @@ class RecommendationEngineDoseAdjustmentTest {
     }
 
     @Test
+    void omitsSessionConservativelyForUnknownReadinessWhenConfigured() {
+        RecommendationEngine engine = TestEngines.engine(
+                new ReadinessConfig(
+                        0.30, 0.35, 0.35, 0.10, 0.10,
+                        80, 55, 10.0, 90, 100.0, 4, List.of()),
+                WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "running")),
+                new DoseAdjustmentConfig(LowReadinessAction.OMIT), CoachLanguage.ENGLISH);
+
+        TrainingRecommendation recommendation = engine.recommend(TrainingMetrics.empty(DAY));
+
+        assertEquals(ReadinessLevel.UNKNOWN, recommendation.readiness());
+        assertFalse(recommendation.restDay());
+        assertNull(recommendation.primarySession());
+        SessionOmission omission = recommendation.omittedSession();
+        assertNotNull(omission);
+        assertEquals(Sport.RUNNING, omission.sport());
+        assertEquals(AdjustmentReasonCode.UNKNOWN_READINESS_OMITTED_SESSION,
+                omission.adjustmentReasons().get(0).code());
+        assertTrue(omission.adjustmentReasons().get(0).explanation().contains("Unknown readiness"));
+        assertTrue(recommendation.summary().contains("Unknown readiness"));
+    }
+
+    @Test
     void usesConservativeReducedVariantForUnknownReadiness() {
-        RecommendationEngine engine = new RecommendationEngine(
+        RecommendationEngine engine = TestEngines.engine(
                 new ReadinessConfig(
                         0.30, 0.35, 0.35, 0.10, 0.10,
                         80, 55, 10.0, 90, 100.0, 4, List.of()),

@@ -4,6 +4,7 @@ import dev.schaefer.runalyze.mcp.config.CoachDataDirectory;
 import dev.schaefer.runalyze.mcp.config.DoseAdjustmentConfig;
 import dev.schaefer.runalyze.mcp.config.LowReadinessAction;
 import dev.schaefer.runalyze.mcp.config.ReadinessConfig;
+import dev.schaefer.runalyze.mcp.config.RecommendationEngineSettings;
 import dev.schaefer.runalyze.mcp.config.WeeklyRhythm;
 import dev.schaefer.runalyze.mcp.domain.HrvMetrics;
 import dev.schaefer.runalyze.mcp.domain.ReadinessLevel;
@@ -99,22 +100,21 @@ class TrainingCoachPublicationTest {
         AtomicInteger calls = new AtomicInteger();
         AtomicReference<TrainingRecommendation> olderResult = new AtomicReference<>();
         AtomicReference<Throwable> olderFailure = new AtomicReference<>();
-        RecommendationGenerator generator = metrics -> {
-            int call = calls.getAndIncrement();
-            if (call == 0) {
+        MutableClock clock = new MutableClock(berlinInstant(6, 0), BERLIN);
+        MetricsProvider provider = date -> {
+            if (calls.getAndIncrement() == 0) {
                 olderStarted.countDown();
                 await(releaseOlder);
-                return storedRecommendation(metrics.date(), berlinInstant(6, 0));
             }
-            return storedRecommendation(metrics.date(), berlinInstant(7, 0));
+            return completeMetrics(date);
         };
+        RecommendationEngine engine = TestEngines.engine(
+                ReadinessConfig.defaults(),
+                WeeklyRhythm.defaults(),
+                new DoseAdjustmentConfig(LowReadinessAction.REDUCE),
+                clock);
         TrainingCoach coach = new TrainingCoach(
-                date -> completeMetrics(date),
-                generator,
-                Clock.fixed(berlinInstant(7, 0), BERLIN),
-                BERLIN,
-                store);
-        coach.scheduleExceptionStore = exceptionStore;
+                provider, engine, clock, BERLIN, store, exceptionStore);
 
         Thread olderThread = new Thread(() -> {
             try {
@@ -126,6 +126,7 @@ class TrainingCoachPublicationTest {
         olderThread.start();
         await(olderStarted);
 
+        clock.advanceTo(berlinInstant(7, 0));
         TrainingRecommendation newer = coach.generateDailyRecommendation();
         releaseOlder.countDown();
         join(olderThread);
@@ -137,16 +138,86 @@ class TrainingCoachPublicationTest {
         assertEquals(berlinInstant(7, 0), store.loadLatest().orElseThrow().generatedAt());
     }
 
-    private TrainingCoach coachWithClock(Clock clock) {
+    @Test
+    void concurrentOlderRunFinishingLastAtFixedClockCannotOverwriteNewerResult() {
+        CountDownLatch olderStarted = new CountDownLatch(1);
+        CountDownLatch releaseOlder = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+        AtomicReference<TrainingRecommendation> olderResult = new AtomicReference<>();
+        MetricsProvider provider = date -> {
+            if (calls.getAndIncrement() == 0) {
+                olderStarted.countDown();
+                await(releaseOlder);
+                return completeMetrics(date);
+            }
+            return new TrainingMetrics(
+                    date,
+                    new SleepMetrics(date, 5.0, 35.0),
+                    new HrvMetrics(date, 45.0, 60.0),
+                    null,
+                    List.of());
+        };
+        Clock fixedClock = Clock.fixed(berlinInstant(7, 0), BERLIN);
         RecommendationEngine engine = new RecommendationEngine(
+                RecommendationEngineSettings.builder()
+                        .clock(fixedClock)
+                        .build());
+        TrainingCoach coach = new TrainingCoach(
+                provider, engine, fixedClock, BERLIN, store, exceptionStore);
+
+        Thread olderThread = new Thread(() -> olderResult.set(coach.generateDailyRecommendation()));
+        olderThread.start();
+        await(olderStarted);
+
+        TrainingRecommendation newer = coach.generateDailyRecommendation();
+        releaseOlder.countDown();
+        join(olderThread);
+
+        assertEquals(berlinInstant(7, 0), olderResult.get().generatedAt());
+        assertEquals(berlinInstant(7, 0), newer.generatedAt());
+        assertEquals(newer.readinessScore(), store.loadLatest().orElseThrow().readinessScore());
+        assertEquals(newer, store.loadLatest().orElseThrow());
+    }
+
+    @Test
+    void manualRegenerationAtFixedClockReplacesStoredRecommendation() {
+        AtomicInteger calls = new AtomicInteger();
+        MetricsProvider provider = date -> {
+            if (calls.getAndIncrement() == 0) {
+                return completeMetrics(date);
+            }
+            return new TrainingMetrics(
+                    date,
+                    new SleepMetrics(date, 5.0, 35.0),
+                    new HrvMetrics(date, 45.0, 60.0),
+                    null,
+                    List.of());
+        };
+        Clock fixedClock = Clock.fixed(berlinInstant(7, 0), BERLIN);
+        RecommendationEngine engine = TestEngines.engine(
+                ReadinessConfig.defaults(),
+                WeeklyRhythm.defaults(),
+                new DoseAdjustmentConfig(LowReadinessAction.REDUCE),
+                fixedClock);
+        TrainingCoach coach = new TrainingCoach(
+                provider, engine, fixedClock, BERLIN, store, exceptionStore);
+
+        TrainingRecommendation first = coach.generateDailyRecommendation();
+        TrainingRecommendation second = coach.generateDailyRecommendation();
+
+        assertEquals(first.generatedAt(), second.generatedAt());
+        assertTrue(first.readinessScore() != second.readinessScore());
+        assertEquals(second, store.loadLatest().orElseThrow());
+    }
+
+    private TrainingCoach coachWithClock(Clock clock) {
+        RecommendationEngine engine = TestEngines.engine(
                 ReadinessConfig.defaults(),
                 WeeklyRhythm.defaults(),
                 new DoseAdjustmentConfig(LowReadinessAction.REDUCE),
                 clock);
-        TrainingCoach coach = new TrainingCoach(
-                date -> completeMetrics(date), engine, clock, BERLIN, store);
-        coach.scheduleExceptionStore = exceptionStore;
-        return coach;
+        return new TrainingCoach(
+                date -> completeMetrics(date), engine, clock, BERLIN, store, exceptionStore);
     }
 
     private TrainingRecommendation storedRecommendation(LocalDate date, Instant generatedAt) {

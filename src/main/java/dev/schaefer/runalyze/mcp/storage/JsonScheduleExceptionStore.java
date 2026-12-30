@@ -4,22 +4,15 @@ import dev.schaefer.runalyze.mcp.config.CoachDataDirectory;
 import dev.schaefer.runalyze.mcp.domain.ScheduleExceptionEntry;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.ObjectMapper;
-import tools.jackson.databind.json.JsonMapper;
 
-import java.io.IOException;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.UUID;
 
 /**
  * Persists schedule exceptions as an atomic JSON document in the configured data directory.
@@ -32,8 +25,6 @@ public class JsonScheduleExceptionStore implements ScheduleExceptionStore {
 
     /** File name of the persisted schedule exceptions inside the data directory. */
     public static final String FILE_NAME = "schedule-exceptions.json";
-
-    private static final ObjectMapper MAPPER = JsonMapper.builder().findAndAddModules().build();
 
     private final Path dataDirectory;
     private final Path exceptionsFile;
@@ -54,18 +45,15 @@ public class JsonScheduleExceptionStore implements ScheduleExceptionStore {
         if (!Files.exists(exceptionsFile)) {
             return List.of();
         }
-        try {
-            byte[] bytes = Files.readAllBytes(exceptionsFile);
-            ScheduleExceptionEntry[] stored = MAPPER.readValue(bytes, ScheduleExceptionEntry[].class);
-            if (stored == null) {
-                throw new ScheduleExceptionStorageException("Stored schedule exceptions are empty");
-            }
-            List<ScheduleExceptionEntry> sorted = new ArrayList<>(List.of(stored));
-            sorted.sort(Comparator.comparing(ScheduleExceptionEntry::date));
-            return List.copyOf(sorted);
-        } catch (IOException | JacksonException | IllegalArgumentException e) {
-            throw new ScheduleExceptionStorageException("Unable to read stored schedule exceptions", e);
-        }
+        ScheduleExceptionEntry[] stored = AtomicJsonFile.read(
+                exceptionsFile,
+                ScheduleExceptionEntry[].class,
+                "Stored schedule exceptions are empty",
+                "Unable to read stored schedule exceptions",
+                ScheduleExceptionStorageException::new);
+        List<ScheduleExceptionEntry> sorted = new ArrayList<>(List.of(stored));
+        sorted.sort(Comparator.comparing(ScheduleExceptionEntry::date));
+        return List.copyOf(sorted);
     }
 
     @Override
@@ -98,38 +86,11 @@ public class JsonScheduleExceptionStore implements ScheduleExceptionStore {
     }
 
     private void writeAll(List<ScheduleExceptionEntry> exceptions) {
-        Path temporaryFile = null;
-        try {
-            Files.createDirectories(dataDirectory);
-            byte[] payload = MAPPER.writerWithDefaultPrettyPrinter()
-                    .writeValueAsBytes(exceptions);
-            temporaryFile = dataDirectory.resolve(FILE_NAME + "." + UUID.randomUUID() + ".tmp");
-            Files.write(temporaryFile, payload);
-            moveAtomically(temporaryFile, exceptionsFile);
-            temporaryFile = null;
-        } catch (IOException | JacksonException e) {
-            throw new ScheduleExceptionStorageException("Unable to persist schedule exceptions", e);
-        } finally {
-            deleteTemporaryFile(temporaryFile);
-        }
-    }
-
-    private void moveAtomically(Path source, Path target) throws IOException {
-        try {
-            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
-        }
-    }
-
-    private void deleteTemporaryFile(Path temporaryFile) {
-        if (temporaryFile == null) {
-            return;
-        }
-        try {
-            Files.deleteIfExists(temporaryFile);
-        } catch (IOException expected) {
-            // Best-effort cleanup; the temporary file is never read as persisted exceptions.
-        }
+        AtomicJsonFile.write(
+                dataDirectory,
+                exceptionsFile,
+                exceptions,
+                "Unable to persist schedule exceptions",
+                ScheduleExceptionStorageException::new);
     }
 }

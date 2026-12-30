@@ -3,7 +3,7 @@ package dev.schaefer.runalyze.mcp.storage;
 /**
  * Raised when persistent schedule-exception data cannot be read or written safely.
  */
-public class ScheduleExceptionStorageException extends RuntimeException {
+public class ScheduleExceptionStorageException extends StorageException {
 
     /**
      * Creates a storage failure without embedding raw payloads or file contents.

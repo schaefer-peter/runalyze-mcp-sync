@@ -3,7 +3,7 @@ package dev.schaefer.runalyze.mcp.storage;
 /**
  * Raised when persistent recommendation data cannot be read or written safely.
  */
-public class RecommendationStorageException extends RuntimeException {
+public class RecommendationStorageException extends StorageException {
 
     /**
      * Creates a storage failure without embedding raw payloads or file contents.

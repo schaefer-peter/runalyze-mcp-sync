@@ -1,6 +1,7 @@
 package dev.schaefer.runalyze.mcp.api;
 
 import dev.schaefer.runalyze.mcp.mcp.McpClientException;
+import jakarta.inject.Inject;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.ext.ExceptionMapper;
 import jakarta.ws.rs.ext.Provider;
@@ -14,11 +15,17 @@ public class McpClientExceptionMapper implements ExceptionMapper<McpClientExcept
 
     private static final Logger LOG = Logger.getLogger(McpClientExceptionMapper.class);
 
+    private final ApiErrors errors;
+
+    @Inject
+    public McpClientExceptionMapper(ApiErrors errors) {
+        this.errors = errors;
+    }
+
     @Override
     public Response toResponse(McpClientException exception) {
-        String correlationId = ApiErrors.newCorrelationId();
-        LOG.warnf("MCP integration failure [%s] class=%s: %s",
-                correlationId, exception.getClass().getSimpleName(), exception.getMessage());
-        return ApiErrors.response(Response.Status.SERVICE_UNAVAILABLE, "MCP_UNAVAILABLE", correlationId);
+        String detail = "class=" + exception.getClass().getSimpleName()
+                + " message=" + exception.getMessage();
+        return errors.failure(LOG, Response.Status.SERVICE_UNAVAILABLE, "MCP_UNAVAILABLE", detail);
     }
 }

@@ -1,8 +1,10 @@
 package dev.schaefer.runalyze.mcp.api;
 
+import dev.schaefer.runalyze.mcp.config.CoachDataDirectory;
 import dev.schaefer.runalyze.mcp.mcp.FakeRunalyzeMcpServer;
 import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
+import jakarta.inject.Inject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -20,9 +22,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 @QuarkusTestResource(FakeRunalyzeMcpServer.class)
 class CoachResourceTest {
 
+    @Inject
+    CoachDataDirectory dataDirectory;
+
     @BeforeEach
     void resetFakeMcpServer() {
         FakeRunalyzeMcpServer.reset();
+        TestDataFiles.deleteAll(dataDirectory);
     }
 
     @Test
@@ -38,8 +44,9 @@ class CoachResourceTest {
                 .body("readinessSource", equalTo("APP_FORMULA"))
                 .body("restDay", equalTo(false))
                 .body("summary", notNullValue())
-                .body("rationale", hasSize(8))
+                .body("rationale", hasSize(9))
                 .body("rationale", hasItem(containsString("rMSSD 52 ms")))
+                .body("rationale", hasItem(containsString("keine medizinische Beratung")))
                 .body("rationale", hasItem(containsString("Siebentägiger Schlaftrend")))
                 .body("rationale", hasItem(containsString("Siebentägiger HRV-Trend")))
                 .body("rationale", hasItem(containsString("Wochenrhythmus: Laufen am Dienstag")))

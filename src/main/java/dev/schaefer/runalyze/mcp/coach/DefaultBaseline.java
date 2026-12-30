@@ -25,11 +25,6 @@ import java.util.Objects;
  */
 public final class DefaultBaseline {
 
-    /** English provisional notice retained for compatibility with the base message bundle. */
-    public static final String PROVISIONAL_NOTICE =
-            "Built-in provisional default baseline: generic session template, "
-                    + "not a validated training methodology.";
-
     private DefaultBaseline() {
     }
 

@@ -49,8 +49,7 @@ class TrainingCoachTest {
         };
         LatestRecommendationStore store = newStore();
         TrainingCoach coach = new TrainingCoach(
-                provider, new RecommendationEngine(), CLOCK, BERLIN, store);
-        coach.scheduleExceptionStore = newExceptionStore();
+                provider, TestEngines.engine(), CLOCK, BERLIN, store, newExceptionStore());
 
         TrainingRecommendation recommendation = coach.generateDailyRecommendation();
 
@@ -68,8 +67,7 @@ class TrainingCoachTest {
         LatestRecommendationStore store = newStore();
         MetricsProvider provider = date -> completeMetrics(date);
         TrainingCoach coach = new TrainingCoach(
-                provider, new RecommendationEngine(), CLOCK, BERLIN, store);
-        coach.scheduleExceptionStore = exceptionStore;
+                provider, TestEngines.engine(), CLOCK, BERLIN, store, exceptionStore);
 
         TrainingRecommendation recommendation = coach.generateDailyRecommendation();
 
@@ -87,8 +85,7 @@ class TrainingCoachTest {
         store.save(previous);
         MetricsProvider provider = date -> TrainingMetrics.empty(date);
         TrainingCoach coach = new TrainingCoach(
-                provider, new RecommendationEngine(), CLOCK, BERLIN, store);
-        coach.scheduleExceptionStore = newExceptionStore();
+                provider, TestEngines.engine(), CLOCK, BERLIN, store, newExceptionStore());
 
         MissingRequiredMetricsException exception = assertThrows(
                 MissingRequiredMetricsException.class, coach::generateDailyRecommendation);
@@ -106,8 +103,7 @@ class TrainingCoachTest {
             throw new McpClientException("Runalyze MCP tool 'get_sleep_summary' returned an error");
         };
         TrainingCoach coach = new TrainingCoach(
-                provider, new RecommendationEngine(), CLOCK, BERLIN, store);
-        coach.scheduleExceptionStore = newExceptionStore();
+                provider, TestEngines.engine(), CLOCK, BERLIN, store, newExceptionStore());
 
         McpClientException exception = assertThrows(
                 McpClientException.class, coach::generateDailyRecommendation);

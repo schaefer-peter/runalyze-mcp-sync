@@ -2,7 +2,6 @@ package dev.schaefer.runalyze.mcp.domain;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 /**
  * Metric groups provided by the Runalyze integration.
@@ -46,13 +45,6 @@ public enum MetricGroup {
      * @throws IllegalArgumentException if the name is unknown
      */
     public static MetricGroup parse(String name) {
-        String normalized = name.trim().toUpperCase(Locale.ROOT)
-                .replace('-', '_')
-                .replace(' ', '_');
-        try {
-            return MetricGroup.valueOf(normalized);
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("Unknown metric group: " + name, e);
-        }
+        return EnumParsing.parse(MetricGroup.class, name, "metric group");
     }
 }

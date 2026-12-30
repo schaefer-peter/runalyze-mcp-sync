@@ -54,23 +54,27 @@ class ScheduleExceptionServiceTest {
     }
 
     @Test
-    void rejectsMoveOntoDateThatAlreadyHasAnException() {
+    void rejectsMoveOntoConfiguredTrainingWeekdayButAllowsRestDayTarget() {
         ScheduleExceptionService service = newService();
-        service.setException(ScheduleExceptionEntry.skip(WEDNESDAY));
 
         assertThrows(ScheduleExceptionConflictException.class,
                 () -> service.setException(ScheduleExceptionEntry.move(TUESDAY, WEDNESDAY)));
+        assertTrue(service.listExceptions().isEmpty());
+
+        ScheduleExceptionEntry toRestDay = ScheduleExceptionEntry.move(TUESDAY, FRIDAY);
+        service.setException(toRestDay);
+        assertEquals(List.of(toRestDay), service.listExceptions());
     }
 
     @Test
-    void rejectsExceptionOnDateThatReceivesAMovedSession() {
+    void rejectsExceptionOnRestDayThatReceivesAMovedSession() {
         ScheduleExceptionService service = newService();
-        service.setException(ScheduleExceptionEntry.move(TUESDAY, WEDNESDAY));
+        service.setException(ScheduleExceptionEntry.move(TUESDAY, FRIDAY));
 
         assertThrows(ScheduleExceptionConflictException.class,
-                () -> service.setException(ScheduleExceptionEntry.substitute(WEDNESDAY, Sport.YOGA)));
+                () -> service.setException(ScheduleExceptionEntry.substitute(FRIDAY, Sport.YOGA)));
         assertThrows(ScheduleExceptionConflictException.class,
-                () -> service.setException(ScheduleExceptionEntry.skip(WEDNESDAY)));
+                () -> service.setException(ScheduleExceptionEntry.skip(FRIDAY)));
     }
 
     @Test
@@ -83,18 +87,17 @@ class ScheduleExceptionServiceTest {
     }
 
     @Test
-    void rejectsMovingFromDateThatReceivesAnotherMovedSession() {
+    void rejectsMoveFromConfiguredRestDay() {
         ScheduleExceptionService service = newService();
-        service.setException(ScheduleExceptionEntry.move(TUESDAY, WEDNESDAY));
 
         assertThrows(ScheduleExceptionConflictException.class,
-                () -> service.setException(ScheduleExceptionEntry.move(WEDNESDAY, THURSDAY)));
+                () -> service.setException(ScheduleExceptionEntry.move(FRIDAY, THURSDAY)));
     }
 
     @Test
     void replacingExceptionForSameDateChecksRemainingConflicts() {
         ScheduleExceptionService service = newService();
-        service.setException(ScheduleExceptionEntry.move(TUESDAY, WEDNESDAY));
+        service.setException(ScheduleExceptionEntry.move(TUESDAY, FRIDAY));
         ScheduleExceptionEntry replacement = ScheduleExceptionEntry.substitute(TUESDAY, Sport.YOGA);
 
         service.setException(replacement);
@@ -123,9 +126,6 @@ class ScheduleExceptionServiceTest {
                 DayOfWeek.THURSDAY, "running",
                 DayOfWeek.FRIDAY, "rest"));
         JsonScheduleExceptionStore store = new JsonScheduleExceptionStore(new CoachDataDirectory(tempDir));
-        ScheduleExceptionService service = new ScheduleExceptionService();
-        service.weeklyRhythm = rhythm;
-        service.store = store;
-        return service;
+        return new ScheduleExceptionService(rhythm, store);
     }
 }

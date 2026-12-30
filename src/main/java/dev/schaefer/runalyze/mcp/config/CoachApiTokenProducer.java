@@ -1,7 +1,6 @@
 package dev.schaefer.runalyze.mcp.config;
 
 import io.quarkus.runtime.Startup;
-import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Produces;
 import jakarta.inject.Inject;
@@ -18,18 +17,12 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 @ApplicationScoped
 public class CoachApiTokenProducer {
 
-    private final String rawToken;
-    private CoachApiTokenConfig config;
+    private final CoachApiTokenConfig config;
 
     @Inject
     public CoachApiTokenProducer(
             @ConfigProperty(name = "coach.api-token", defaultValue = "") String token) {
-        this.rawToken = token;
-    }
-
-    @PostConstruct
-    void validate() {
-        this.config = new CoachApiTokenConfig(rawToken);
+        this.config = new CoachApiTokenConfig(token);
     }
 
     /**

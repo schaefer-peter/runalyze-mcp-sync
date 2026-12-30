@@ -47,7 +47,7 @@ class RecommendationEngineRhythmTest {
         configured.put(DayOfWeek.FRIDAY, "rest");
         configured.put(DayOfWeek.SATURDAY, "kettlebell");
         configured.put(DayOfWeek.SUNDAY, "bodyweight");
-        RecommendationEngine engine = new RecommendationEngine(
+        RecommendationEngine engine = TestEngines.engine(
                 ReadinessConfig.defaults(), WeeklyRhythm.parse(configured), CoachLanguage.ENGLISH);
 
         for (DayOfWeek day : DayOfWeek.values()) {
@@ -71,7 +71,7 @@ class RecommendationEngineRhythmTest {
 
     @Test
     void exposesSportSpecificTypedDosesForEveryConfiguredSport() {
-        RecommendationEngine engine = new RecommendationEngine(
+        RecommendationEngine engine = TestEngines.engine(
                 ReadinessConfig.defaults(),
                 WeeklyRhythm.parse(Map.of(
                         DayOfWeek.MONDAY, "running",
@@ -115,7 +115,7 @@ class RecommendationEngineRhythmTest {
 
     @Test
     void producesRestDayRecommendationWithReadinessAndRationale() {
-        RecommendationEngine engine = new RecommendationEngine(
+        RecommendationEngine engine = TestEngines.engine(
                 ReadinessConfig.defaults(),
                 WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "rest")), CoachLanguage.ENGLISH);
         LocalDate tuesday = weekDate(DayOfWeek.TUESDAY);
@@ -137,7 +137,7 @@ class RecommendationEngineRhythmTest {
 
     @Test
     void restDayStaysDistinctFromMissingData() {
-        RecommendationEngine engineWithRequiredData = new RecommendationEngine(
+        RecommendationEngine engineWithRequiredData = TestEngines.engine(
                 configWithoutRequiredMetrics(),
                 WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "rest")), CoachLanguage.ENGLISH);
         LocalDate tuesday = weekDate(DayOfWeek.TUESDAY);
@@ -157,8 +157,26 @@ class RecommendationEngineRhythmTest {
     }
 
     @Test
+    void configuredRestDayWithMissingRequiredMetricsPublishesRestDayRecommendation() {
+        RecommendationEngine engine = TestEngines.engine(
+                ReadinessConfig.defaults(),
+                WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "rest")), CoachLanguage.ENGLISH);
+        LocalDate tuesday = weekDate(DayOfWeek.TUESDAY);
+
+        TrainingRecommendation recommendation = engine.recommend(TrainingMetrics.empty(tuesday));
+
+        assertTrue(recommendation.restDay());
+        assertNull(recommendation.primarySession());
+        assertEquals(ReadinessLevel.UNKNOWN, recommendation.readiness());
+        assertEquals(List.of(MetricGroup.SLEEP, MetricGroup.HRV, MetricGroup.TRAINING_LOAD,
+                MetricGroup.ACTIVITIES), recommendation.missingMetrics());
+        assertTrue(recommendation.rationale().stream()
+                .anyMatch(reason -> reason.contains("Weekly rhythm: rest day")));
+    }
+
+    @Test
     void marksBuiltInBaselineTemplatesAsProvisionalInRationale() {
-        RecommendationEngine engine = new RecommendationEngine(
+        RecommendationEngine engine = TestEngines.engine(
                 ReadinessConfig.defaults(),
                 WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "running")), CoachLanguage.ENGLISH);
 
@@ -173,7 +191,7 @@ class RecommendationEngineRhythmTest {
 
     @Test
     void structuredSessionDataSurvivesJsonSerializationRoundTrip() {
-        RecommendationEngine engine = new RecommendationEngine(
+        RecommendationEngine engine = TestEngines.engine(
                 ReadinessConfig.defaults(),
                 WeeklyRhythm.parse(Map.of(DayOfWeek.TUESDAY, "kettlebell")), CoachLanguage.ENGLISH);
         TrainingRecommendation recommendation = engine.recommend(highMetrics(weekDate(DayOfWeek.TUESDAY)));

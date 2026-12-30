@@ -8,4 +8,23 @@
         <Package name="dev.schaefer.runalyze.mcp.mcp"/>
         <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
     </Match>
+    <!--
+      Narrow exclusions for CDI-managed singleton collaborators stored by explicit constructor
+      injection. These services/interfaces are shared CDI beans, not mutable data owned by callers.
+    -->
+    <Match>
+        <Class name="dev.schaefer.runalyze.mcp.api.ScheduleExceptionResource"/>
+        <Field name="service"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <Class name="dev.schaefer.runalyze.mcp.coach.ScheduleExceptionService"/>
+        <Field name="store"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <Class name="dev.schaefer.runalyze.mcp.coach.TrainingCoach"/>
+        <Field name="scheduleExceptionStore"/>
+        <Bug pattern="EI_EXPOSE_REP2"/>
+    </Match>
 </FindBugsFilter>

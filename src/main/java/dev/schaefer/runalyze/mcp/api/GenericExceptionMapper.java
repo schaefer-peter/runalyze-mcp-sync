@@ -1,5 +1,6 @@
 package dev.schaefer.runalyze.mcp.api;
 
+import jakarta.inject.Inject;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.ext.ExceptionMapper;
@@ -14,6 +15,13 @@ import org.jboss.logging.Logger;
 public class GenericExceptionMapper implements ExceptionMapper<Exception> {
 
     private static final Logger LOG = Logger.getLogger(GenericExceptionMapper.class);
+
+    private final ApiErrors errors;
+
+    @Inject
+    public GenericExceptionMapper(ApiErrors errors) {
+        this.errors = errors;
+    }
 
     @Override
     public Response toResponse(Exception exception) {
@@ -32,15 +40,10 @@ public class GenericExceptionMapper implements ExceptionMapper<Exception> {
             }
             code = genericCodeFor(statusCode);
         }
-        String correlationId = ApiErrors.newCorrelationId();
-        if (status.getStatusCode() >= 500) {
-            LOG.errorf("Unhandled API failure [%s] class=%s",
-                    correlationId, exception.getClass().getName());
-        } else {
-            LOG.warnf("API request rejected [%s] status=%d code=%s",
-                    correlationId, status.getStatusCode(), code);
-        }
-        return ApiErrors.response(status, code, correlationId);
+        String detail = status.getStatusCode() >= 500
+                ? "class=" + exception.getClass().getName()
+                : "class=" + exception.getClass().getSimpleName();
+        return errors.failure(LOG, status, code, detail);
     }
 
     private String genericCodeFor(int statusCode) {

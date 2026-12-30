@@ -25,30 +25,7 @@ public record ScheduleExceptionEntry(
     public ScheduleExceptionEntry {
         Objects.requireNonNull(date, "date must not be null");
         Objects.requireNonNull(outcome, "outcome must not be null");
-        switch (outcome) {
-            case SKIP -> {
-                if (targetDate != null || sport != null) {
-                    throw new IllegalArgumentException(
-                            "SKIP schedule exception must not carry targetDate or sport");
-                }
-            }
-            case MOVE -> {
-                if (targetDate == null || sport != null) {
-                    throw new IllegalArgumentException(
-                            "MOVE schedule exception requires targetDate and no sport");
-                }
-                if (targetDate.equals(date)) {
-                    throw new IllegalArgumentException(
-                            "MOVE schedule exception targetDate must differ from date");
-                }
-            }
-            case SUBSTITUTE -> {
-                if (sport == null || targetDate != null) {
-                    throw new IllegalArgumentException(
-                            "SUBSTITUTE schedule exception requires sport and no targetDate");
-                }
-            }
-        }
+        outcome.validateEntry(date, targetDate, sport);
     }
 
     /**

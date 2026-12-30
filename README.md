@@ -1,13 +1,14 @@
 # runalyze-mcp-sync
 
 A holistic, adaptive training coach packaged as a Docker service for a NAS. The service acts as a
-client for a Runalyze MCP server, retrieves fitness and health data (sleep quality, HRV, training
-load, recent activities) and derives daily, cross-sport training recommendations for running,
-kettlebell, bodyweight and yoga.
+client for the official Runalyze MCP server, retrieves fitness and health data (sleep quality, HRV,
+training load, recent activities), and derives daily, cross-sport training recommendations for
+running, kettlebell, bodyweight and yoga.
 
-> **Status:** Initial project scaffold. The Quarkus application, REST API, scheduler, MCP transport
-> and recommendation engine are implemented and covered by tests. Mapping the actual Runalyze MCP
-> tool responses into domain metrics is still a placeholder (see [Current state](#current-state)).
+> **Status:** Single-athlete, API-only v1. It uses the official MCP Java SDK against the Runalyze
+> MCP server, maps verified tool responses into the domain, persists the latest recommendation and
+> schedule exceptions as atomic JSON on a mounted data volume, protects coach endpoints with a
+> static bearer token and returns sanitised errors. Training guidance is not medical advice.
 
 ## Tech stack
 
@@ -16,8 +17,9 @@ kettlebell, bodyweight and yoga.
 | Framework      | Quarkus 4.0.2.1 (current stable release)                      |
 | Java           | Java 21 (minimum requirement of Quarkus 4)                    |
 | Build tool     | Gradle 9.9.4 via Gradle Wrapper (Groovy DSL)                  |
-| HTTP / REST    | Quarkus REST, Quarkus REST Client (MicroProfile REST Client)  |
-| JSON           | Jackson 3 (via Quarkus Jackson / REST Client Jackson)         |
+| HTTP / REST    | Quarkus REST                                                  |
+| JSON           | Jackson 3 (via Quarkus Jackson)                               |
+| MCP client     | Official MCP Java SDK (`io.modelcontextprotocol.sdk:mcp`, Streamable HTTP) |
 | Scheduling     | Quarkus Scheduler (Quartz cron syntax)                        |
 | Testing        | JUnit 5, Quarkus Test, Rest Assured                           |
 | Static analysis| Checkstyle 14.6.0, SpotBugs 4.10.5                            |
@@ -27,69 +29,82 @@ kettlebell, bodyweight and yoga.
 ## Architecture
 
 ```text
-+--------------------------+        JSON-RPC 2.0 / HTTP         +-----------------------------------+
-|  Runalyze MCP server     | <---------------------------------> |  mcp                              |
-|  (external, e.g. on NAS) |        POST <base-url>/mcp        |  RunalyzeMcpTransport (REST client)|
-+--------------------------+        Bearer token               |  RunalyzeMcpClient                 |
-                                                                |  RunalyzeMetricsProvider           |
-                                                                +-----------------+-----------------+
-                                                                                  |
-                                                                                  v
-+--------------------------+        manual trigger        +-------------------------------------------+
-|  api                     | --------------------------> |  coach                                    |
-|  GET  /api/health        |                             |  TrainingCoach                            |
-|  POST /api/coach/trigger | <-------------------------- |  RecommendationEngine                     |
-+--------------------------+        recommendation       |  TrainingScheduler (@Scheduled cron)      |
-                                                          +-------------------------------------------+
-                                                                                  ^
-                                                                                  |
-                                                          +-------------------------------------------+
-                                                          |  domain                                   |
-                                                          |  SleepMetrics, HrvMetrics,                |
-                                                          |  TrainingLoadMetrics, ActivitySummary,    |
-                                                          |  TrainingMetrics, TrainingRecommendation, |
-                                                          |  SessionSuggestion, Sport, Intensity, ... |
-                                                          +-------------------------------------------+
++--------------------------+   MCP Streamable HTTP (official SDK)   +-----------------------------------+
+|  Runalyze MCP server     | <------------------------------------> |  mcp                              |
+|  https://runalyze.com/mcp|   POST /mcp, Authorization: Bearer     |  RunalyzeMcpClient                |
++--------------------------+                                        |  RunalyzeMetricsProvider          |
+                                                                    +-----------------+-----------------+
+                                                                                      |
+                                                                                      v
++--------------------------+   bearer-protected API        +-------------------------------------------+
+|  api                     | ----------------------------> |  coach                                    |
+|  GET  /api/health (open) |                               |  TrainingCoach (publication ordering)     |
+|  GET  /api/coach/latest  |                               |  RecommendationEngine (readiness/doses)   |
+|  GET  /api/coach/status  | <---------------------------- |  ScheduleExceptionService/Resolver        |
+|  POST /api/coach/trigger |                               |  TrainingScheduler (retries/deadline)     |
+|  /api/coach/exceptions*  |                               +-----------------+-------------------------+
++--------------------------+                                                 |
+                                                                             v
+                                                    +-------------------------------------------+
+                                                    |  storage                                  |
+                                                    |  LatestRecommendationStore                |
+                                                    |  JsonScheduleExceptionStore               |
+                                                    |  COACH_DATA_DIR/*.json (atomic writes)    |
+                                                    +-------------------------------------------+
 ```
 
 ### Packages
 
 | Package                                  | Purpose                                                                                     |
 |------------------------------------------|---------------------------------------------------------------------------------------------|
-| `dev.schaefer.runalyze.mcp.mcp`          | MCP client: REST transport, JSON-RPC 2.0 `tools/call` calls, auth header, error handling, metrics provider placeholder |
-| `dev.schaefer.runalyze.mcp.domain`       | Domain records and enums for sleep, HRV, training load, activities, sessions and recommendations |
-| `dev.schaefer.runalyze.mcp.coach`        | Orchestration (`TrainingCoach`), readiness scoring and session selection (`RecommendationEngine`), scheduled trigger (`TrainingScheduler`) |
-| `dev.schaefer.runalyze.mcp.api`          | REST endpoints (`/api/health`, `/api/coach/trigger`) and error mapping                       |
+| `dev.schaefer.runalyze.mcp.mcp`          | Official SDK MCP client, verified Runalyze tool mapping into domain metrics                 |
+| `dev.schaefer.runalyze.mcp.domain`       | Domain records/enums for metrics, readiness, trends, structured doses, schedule exceptions  |
+| `dev.schaefer.runalyze.mcp.coach`        | Orchestration, readiness formula/trends, weekly rhythm, dose adjustment, scheduler, messages |
+| `dev.schaefer.runalyze.mcp.config`       | Validated configuration producers and defaults                                              |
+| `dev.schaefer.runalyze.mcp.storage`      | Atomic JSON persistence for the latest recommendation and schedule exceptions              |
+| `dev.schaefer.runalyze.mcp.api`          | REST endpoints, bearer auth, sanitised error mapping                                        |
 
 ### Request flow
 
 1. `TrainingScheduler` runs `TrainingCoach.generateDailyRecommendation()` on the configured cron
-   schedule (default: daily at 06:00). The same flow can be triggered manually via
+   schedule in `COACH_TIMEZONE` (default daily at 06:00). The same operation is exposed manually via
    `POST /api/coach/trigger`.
-2. `TrainingCoach` loads a `TrainingMetrics` snapshot from the `MetricsProvider`.
-3. `RecommendationEngine` combines sleep, HRV and training load into a weighted readiness score
-   (0-100), penalizes hard sessions within the last 24 hours, classifies readiness as `LOW`,
-   `MODERATE`, `HIGH` or `UNKNOWN` and selects cross-sport sessions.
-4. The scheduler logs the result and the trigger endpoint returns it as JSON.
+2. `RunalyzeMetricsProvider` calls the verified Runalyze MCP tools (`get_sleep_summary`,
+   `get_hrv_trend`, `get_calculations`, `get_activities`) through the official MCP SDK, mapping
+   today's metrics, the seven completed trend days (`D-7`..`D-1`) and recent activities.
+3. `RecommendationEngine` combines sleep, HRV, Runalyze load values, seven-day sleep/HRV trends and
+   a configurable hard-session penalty into a readiness score (or prefers a verified Runalyze
+   provided readiness value when present). It exposes component assessments, rationale, missing
+   metric groups, a localized not-medical-advice disclaimer, the configured weekly-rhythm session,
+   structured baseline/recommended doses and adjustment reasons.
+4. Rest days and skip/move-out schedule-exception days produce a recommendation with no primary
+   session and do not require required metric groups. Other days require the configured metric
+   groups; missing required data raises HTTP 409 on manual trigger and leaves the previous
+   recommendation untouched.
+5. If required data is missing on a scheduled run, the scheduler retries at configured retry times
+   until the deadline; after the deadline the previous recommendation remains visible. Publication
+   is ordered by generation start time plus a monotonic sequence so late older runs cannot overwrite
+   newer results.
+6. Successful recommendations are persisted atomically to
+   `${COACH_DATA_DIR}/latest-recommendation.json`; schedule exceptions are persisted atomically to
+   `${COACH_DATA_DIR}/schedule-exceptions.json`.
 
-### Current state
+### Domain decisions
 
-Implemented:
-
-- Quarkus/Gradle project scaffold with Java 21 toolchain.
-- MCP transport (`RunalyzeMcpTransport` + `RunalyzeMcpClient`): sends JSON-RPC 2.0 `tools/call`
-  requests to `<RUNALYZE_MCP_URL>/mcp`, adds `Authorization: Bearer <RUNALYZE_MCP_API_KEY>` when
-  configured, joins text content blocks and wraps transport/JSON-RPC/tool errors in
-  `McpClientException` (mapped to HTTP 503).
-- Heuristic recommendation engine with tests for low, moderate, high and unknown readiness.
-- REST API, daily scheduler, Dockerfile and Docker Compose setup for NAS deployment.
-
-Placeholder / next step:
-
-- `RunalyzeMetricsProvider` currently returns `TrainingMetrics.empty(date)`. The Runalyze MCP tool
-  names and payload schemas still need to be mapped to `SleepMetrics`, `HrvMetrics`,
-  `TrainingLoadMetrics` and `ActivitySummary` via `McpClient`. Until then, every recommendation is
-  classified as `UNKNOWN` and contains a conservative default plan.
+- A recommendation contains at most one primary session; optional sessions are modelled but never
+  emitted automatically in v1.
+- The weekly rhythm is a hard constraint: the coach never silently replaces the configured sport.
+- Date-specific schedule exceptions support `SKIP`, `MOVE` and `SUBSTITUTE` without automatic
+  catch-up or cascade rescheduling. A `MOVE` target must be a configured rest day; moving onto a
+  configured training weekday is rejected as a contradictory schedule exception (HTTP 409).
+- The latest recommendation and schedule exceptions are stored durably as JSON in the mounted data
+  directory; no database or recommendation history is used in v1.
+- Future methodology and block boundary decisions are recorded in
+  [docs/adr/0001-methodology-and-block-boundary.md](docs/adr/0001-methodology-and-block-boundary.md);
+  v1 does not implement configurable methodologies or blocks.
+- Recommendations are training guidance, not medical advice. German is the default text language;
+  unsupported or missing locale values fall back to English while API field names and enums remain
+  English.
 
 ## Project structure
 
@@ -103,33 +118,32 @@ Placeholder / next step:
 ├── config
 │   ├── checkstyle/checkstyle.xml
 │   └── spotbugs/exclude.xml
+├── docs
+│   ├── adr/0001-methodology-and-block-boundary.md
+│   └── agents/
 ├── scripts
-│   ├── setup-actions-policy.sh
-│   └── setup-branch-protection.sh
 ├── .github
-│   ├── dependabot.yml
-│   ├── pull_request_template.md
-│   ├── scripts/ai_review.py
-│   └── workflows
-│       ├── ci.yml
-│       └── ai-review.yml
 ├── Dockerfile
 ├── docker-compose.yml
 ├── .env.example
-├── .gitignore
-├── .dockerignore
 └── src
     ├── main
     │   ├── java/dev/schaefer/runalyze/mcp
-    │   │   ├── api/       # HealthResource, CoachResource, ApiError, McpClientExceptionMapper
-    │   │   ├── coach/     # TrainingCoach, RecommendationEngine, TrainingScheduler, MetricsProvider
-    │   │   ├── domain/    # Metric models, session suggestions, enums
-    │   │   └── mcp/       # MCP REST client, JSON-RPC records, RunalyzeMetricsProvider
-    │   └── resources/application.properties
+    │   │   ├── api/       # Health/Coach/ScheduleException resources, auth filter, error mapping
+    │   │   ├── coach/     # TrainingCoach, RecommendationEngine, dose adjuster, scheduler, messages
+    │   │   ├── config/    # validated config records and producers, clock seam
+    │   │   ├── domain/    # metrics, readiness, trends, doses, exceptions, recommendation
+    │   │   ├── mcp/       # official MCP SDK client and verified Runalyze metrics provider
+    │   │   └── storage/   # atomic JSON stores for recommendation and schedule exceptions
+    │   └── resources/
+    │       ├── application.properties
+    │       └── messages/  # English base bundle + German bundle
     └── test/java/dev/schaefer/runalyze/mcp
-        ├── api/           # Quarkus tests for the REST endpoints
-        ├── coach/         # RecommendationEngine and TrainingCoach unit tests
-        └── mcp/           # MCP client unit tests and mock-server transport test
+        ├── api/           # Quarkus HTTP tests (auth, persistence, errors, status, localization)
+        ├── coach/         # recommendation engine, scheduler and publication unit tests
+        ├── config/        # deploy/env consistency tests
+        ├── mcp/           # provider mapping tests and local fake MCP server tests
+        └── storage/       # atomic JSON store tests
 ```
 
 ## Requirements
@@ -140,11 +154,11 @@ Placeholder / next step:
 ## Build and test
 
 ```bash
-# Compile, run all tests and build the Quarkus fast-jar
-./gradlew build
+# Compile, run all tests (no live credentials/network required), Checkstyle, SpotBugs and fast-jar
+./gradlew build --no-daemon
 
 # Run tests only
-./gradlew test
+./gradlew test --no-daemon
 
 # Start Quarkus dev mode with live reload (http://localhost:8080)
 ./gradlew quarkusDev
@@ -173,19 +187,9 @@ Run the analyses individually:
 ./gradlew spotbugsMain
 ```
 
-Why SpotBugs instead of FindBugs or Error Prone?
-
-- **FindBugs** is no longer maintained; SpotBugs is its actively maintained successor and has a
-  stable Gradle plugin that works with Java 21 and Gradle 9.
-- **Error Prone** is a powerful compile-time checker, but integrating it into a Gradle build
-  requires patching compiler arguments and JVM exports, which is more invasive and can conflict
-  with annotation processors. It can be added later as a complementary check; SpotBugs already
-  covers the common bug patterns at bytecode level without touching the Quarkus build.
-
-Checkstyle enforces formatting, imports, naming and common coding rules; method Javadoc
-completeness is intentionally not enforced. SpotBugs analyzes production code only (`spotbugsTest`
-is disabled) and excludes Jackson DTO exposure warnings for the `mcp` package in
-`config/spotbugs/exclude.xml`.
+Checkstyle enforces formatting, imports, naming and common coding rules. SpotBugs analyzes production
+code only (`spotbugsTest` is disabled) and narrowly excludes Jackson DTO exposure warnings for the
+`mcp` package in `config/spotbugs/exclude.xml`.
 
 ## CI, Dependabot and AI code review
 
@@ -195,10 +199,9 @@ Branch protection is active on `main`:
 - The `JUnit tests`, `Checkstyle`, `SpotBugs` and aggregate `build` status checks from the CI
   workflow must pass and the branch must be up to date
 - Force pushes and branch deletions are disabled
-- No approving review is required (0 approvals), so you can merge your own PRs and Dependabot PRs
+- No approving review is required, so you can merge your own PRs and Dependabot PRs
 
-The configuration can be re-applied or reproduced with `./scripts/setup-branch-protection.sh`
-(branch protection for private repositories would require GitHub Pro; this repository is public).
+The configuration can be re-applied or reproduced with `./scripts/setup-branch-protection.sh`.
 
 - **CI** (`.github/workflows/ci.yml`): runs on every pull request targeting `main` and reports
   three separate status checks (Java 21, Gradle cache via `gradle/actions/setup-gradle`):
@@ -206,64 +209,20 @@ The configuration can be re-applied or reproduced with `./scripts/setup-branch-p
   - **Checkstyle**: `./gradlew checkstyleMain checkstyleTest --no-daemon`
   - **SpotBugs**: `./gradlew spotbugsMain --no-daemon`
 
-  Each job uploads its reports as a workflow artifact (`junit-reports`, `checkstyle-reports`,
-  `spotbugs-reports`). A final aggregate **build** job fails if any of the three checks did not
-  succeed, and all four checks are required by branch protection.
+  Each job uploads its reports as a workflow artifact and a final aggregate **build** job fails if
+  any of the checks did not succeed.
 - **Dependabot** (`.github/dependabot.yml`): checks Gradle dependencies, GitHub Actions and Docker
-  base images weekly (Mondays) and groups minor/patch updates. Dependabot alerts and security
-  updates are enabled for the repository. Note that the Quarkus platform version in
-  `gradle.properties` is updated manually (or with `./gradlew quarkusUpdate`).
+  base images weekly (Mondays) and groups minor/patch updates.
 - **AI code review** (`.github/workflows/ai-review.yml` and `.github/scripts/ai_review.py`): on
-  every non-draft pull request from this repository that was not opened by Dependabot (opened,
-  synchronized, reopened, ready for review) the diff is sent to an OpenRouter model and the result
-  is posted as a single pull request comment. On subsequent pushes the existing comment is updated
-  instead of creating a new one.
-
-To enable the AI review, add the OpenRouter API key as a repository secret:
-
-```bash
-gh secret set OPENROUTER_API_KEY
-```
-
-The model is configurable through a repository variable (optional; defaults to
-`anthropic/claude-haiku-5.5`):
-
-```bash
-gh variable set OPENROUTER_MODEL --body "anthropic/claude-haiku-5.5"
-```
-
-Other possible models on OpenRouter include `deepseek/deepseek-v4.1-flash-1214` (very cheap),
-`openai/gpt-5.2` or `anthropic/claude-sonnet-5` (stronger, more expensive). If the secret is not
-configured, the review job finishes successfully with a notice in the job summary. Dependabot
-pull requests are explicitly excluded from the AI review (CI still runs for them). To review them
-as well, remove the `dependabot[bot]` checks from the job condition in `ai-review.yml` and add the
-key as a Dependabot secret: `gh secret set OPENROUTER_API_KEY --app dependabot`.
-
-The workflow uses `pull_request_target` and checks out only the review script from the base commit
-(`github.event.pull_request.base.sha`), so no code from the pull request is executed. The review
-job is limited to pull requests whose head branch lives in this repository
-(`github.event.pull_request.head.repo.full_name == github.repository`); draft, fork and Dependabot
-pull requests are skipped.
-
-Since December 2026, GitHub blocks `pull_request_target` by default in public repositories unless
-an Actions event policy explicitly allows it. This repository has an active Actions policy
-(`Allow AI code review pull_request_target`) that permits the event only for
-`.github/workflows/ai-review.yml`. The policy can be created or updated with:
-
-```bash
-./scripts/setup-actions-policy.sh
-```
-
-The review script only uses the Python standard library, filters binary/generated files, truncates
-very large diffs (default 60,000 characters, configurable via `MAX_DIFF_CHARS`) and treats the diff
-as untrusted input.
-
-Note: because the workflow file must exist on the base branch for `pull_request_target`, it only
-starts reviewing pull requests after this initial setup has been merged into `main`.
+  non-draft pull requests from this repository (excluding Dependabot) the diff is sent to an
+  OpenRouter model and posted as a single pull request comment. Configure with
+  `gh secret set OPENROUTER_API_KEY` and optionally `gh variable set OPENROUTER_MODEL`.
 
 ## REST API
 
 ### `GET /api/health`
+
+Open for container health checks; no bearer token required.
 
 ```bash
 curl http://localhost:8080/api/health
@@ -278,74 +237,98 @@ curl http://localhost:8080/api/health
 }
 ```
 
-### `POST /api/coach/trigger`
+### Coach endpoints (bearer token required)
 
-Generates a fresh recommendation on demand (same logic as the scheduled job).
+All `/api/coach/**` endpoints require `Authorization: Bearer <COACH_API_TOKEN>`. Unauthenticated
+requests receive HTTP 401. Error responses use the sanitised shape
+`{ "code": "...", "correlationId": "...", "timestamp": "..." }` plus an `X-Correlation-ID` header;
+they never include upstream tool text, tokens, health payloads or stack traces.
+
+- `GET /api/coach/latest` — returns the latest persisted valid recommendation (404
+  `RECOMMENDATION_NOT_FOUND` if none exists); does not regenerate.
+- `GET /api/coach/status` — returns sanitised observability data: today, latest recommendation date
+  and staleness, scheduler state (`IDLE`, `PUBLISHED`, `PENDING_RETRY`, `DEADLINE_EXCEEDED`,
+  `FAILED`), pending retry date/time, deadline-exceeded date, last attempt instant, safe failure
+  code (`MISSING_REQUIRED_METRICS`, `GENERATION_FAILED`) and missing required metric groups.
+- `POST /api/coach/trigger` — regenerates and replaces the latest recommendation under the same
+  required-data rules as the scheduler. Missing required metrics return HTTP 409
+  `MISSING_REQUIRED_METRICS` and keep the previous recommendation; MCP integration failures return
+  HTTP 503 `MCP_UNAVAILABLE` and keep the previous recommendation.
+- `GET /api/coach/exceptions` and `GET /api/coach/exceptions/{date}` — list/retrieve stored
+  date-specific schedule exceptions.
+- `PUT /api/coach/exceptions/{date}` — set/replace a `SKIP`, `MOVE` or `SUBSTITUTE` exception.
+  Invalid dates, unknown sports, malformed requests and contradictory exceptions (including moving
+  onto a configured training weekday) return sanitised 400/409 errors.
+- `DELETE /api/coach/exceptions/{date}` — clears the exception (404 `SCHEDULE_EXCEPTION_NOT_FOUND`
+  if none exists).
+
+Example trigger:
 
 ```bash
-curl -X POST http://localhost:8080/api/coach/trigger
+curl -X POST \
+  -H "Authorization: Bearer $COACH_API_TOKEN" \
+  http://localhost:8080/api/coach/trigger
 ```
 
-```json
-{
-  "date": "2026-12-29",
-  "readiness": "UNKNOWN",
-  "readinessScore": 50,
-  "summary": "Limited data available: start conservatively and adjust based on how you feel.",
-  "rationale": [
-    "No sleep, HRV or training load data available; using a conservative default plan."
-  ],
-  "sessions": [
-    {
-      "sport": "RUNNING",
-      "intensity": "EASY",
-      "title": "Easy aerobic run",
-      "description": "Comfortable zone 2 run at a conversational pace.",
-      "durationMinutes": 35
-    },
-    {
-      "sport": "KETTLEBELL",
-      "intensity": "EASY",
-      "title": "Kettlebell technique session",
-      "description": "Light swings, Turkish get-up progressions and carries with a focus on form.",
-      "durationMinutes": 20
-    },
-    {
-      "sport": "YOGA",
-      "intensity": "RECOVERY",
-      "title": "Yoga and mobility",
-      "description": "Gentle full-body mobility and breathing exercises.",
-      "durationMinutes": 20
-    }
-  ],
-  "generatedAt": "2026-12-29T20:00:30.193663114Z"
-}
-```
-
-If the MCP call fails with an `McpClientException`, the API responds with HTTP 503 and an
-`ApiError` body (`code`, `message`, `timestamp`).
+Recommendation responses contain `date`, `readiness`, `readinessScore`, `readinessSource`,
+`restDay`, localized `summary`, `rationale` (including component assessments, trend coverage,
+missing optional groups, provisional baseline notice and the localized not-medical-advice
+disclaimer), `components`, `trends`, `missingMetrics`, `primarySession` (with typed `dose`,
+`baselineDose` and `adjustmentReasons`), `omittedSession`, `scheduleDeviation`, `optionalSessions`
+and `generatedAt`.
 
 ## Configuration
 
-| Environment variable    | Default                              | Description                                                                                 |
-|-------------------------|--------------------------------------|---------------------------------------------------------------------------------------------|
-| `RUNALYZE_MCP_URL`      | `http://localhost:8081`              | Base URL of the Runalyze MCP server. Requests are sent to `<url>/mcp`.                      |
-| `RUNALYZE_MCP_API_KEY`  | _(empty)_                            | API key / personal access token sent as `Authorization: Bearer <token>`. Optional.          |
-| `COACH_SCHEDULE_CRON`   | `0 0 6 * * ?`                        | Quartz cron expression (seconds minutes hours day-of-month month day-of-week) for the daily job. |
-| `TZ`                    | `Europe/Berlin` (compose only)       | Time zone used by the scheduler inside the container.                                       |
-| `APP_PORT`              | `8080` (compose only)                | Host port mapped to container port 8080.                                                    |
-| `JAVA_TOOL_OPTIONS`     | `-XX:MaxRAMPercentage=75.0` (compose) | Optional JVM options, e.g. to tune memory on a NAS.                                         |
+Runtime `coach.*` and `runalyze.*` settings use MicroProfile Config environment variable mapping
+(for example `COACH_TIMEZONE` → `coach.timezone`). Default values live in the validated
+configuration types; `COACH_REQUIRED_METRICS` is also mapped explicitly for historical
+compatibility. Invalid values prevent application startup.
 
-`src/main/resources/application.properties` maps these variables to Quarkus configuration
-(`quarkus.rest-client.runalyze-mcp.url`, `runalyze.mcp.api-key`, `coach.schedule.cron`). The
-scheduler can be disabled completely with `QUARKUS_SCHEDULER_ENABLED=false` (it is disabled in the
-test profile).
+| Environment variable | Default | Description |
+|----------------------|---------|-------------|
+| `APP_PORT` | `8080` (compose only) | Host port mapped to container port 8080. |
+| `RUNALYZE_MCP_URL` | `https://runalyze.com/mcp` | Official Runalyze MCP Streamable HTTP endpoint. |
+| `RUNALYZE_MCP_API_KEY` | _(empty)_ | Runalyze personal API token sent as `Authorization: Bearer <token>`. |
+| `RUNALYZE_MCP_CONNECT_TIMEOUT_MS` | `5000` | MCP connection timeout in milliseconds. |
+| `RUNALYZE_MCP_REQUEST_TIMEOUT_MS` | `15000` | MCP request timeout in milliseconds. |
+| `COACH_API_TOKEN` | _(required secret)_ | Static bearer token for all `/api/coach/**` endpoints; startup fails if blank. |
+| `COACH_DATA_DIR` | `./data` (`/data` in compose) | Persistent data directory for `latest-recommendation.json` and `schedule-exceptions.json`. |
+| `COACH_TIMEZONE` | `Europe/Berlin` | IANA timezone for logical dates, scheduler, trend windows and MCP date arguments. |
+| `COACH_LOCALE` | `de` | Recommendation text language: `de` or `en`; unsupported/missing falls back to English. |
+| `COACH_SCHEDULE_CRON` | `0 0 6 * * ?` | Quartz cron expression for daily generation in `COACH_TIMEZONE`. |
+| `COACH_SCHEDULE_RETRY_TIMES` | `06:30,07:00,07:30` | Comma-separated local retry times (`HH:mm`). |
+| `COACH_SCHEDULE_DEADLINE` | `08:00` | Local time after which no retry is attempted. |
+| `COACH_WEEKLY_RHYTHM_MONDAY` | `kettlebell` | Hard weekly rhythm sport for Monday (`running`, `kettlebell`, `bodyweight`, `yoga`, `rest`). |
+| `COACH_WEEKLY_RHYTHM_TUESDAY` | `running` | Hard weekly rhythm sport for Tuesday. |
+| `COACH_WEEKLY_RHYTHM_WEDNESDAY` | `kettlebell` | Hard weekly rhythm sport for Wednesday. |
+| `COACH_WEEKLY_RHYTHM_THURSDAY` | `running` | Hard weekly rhythm sport for Thursday. |
+| `COACH_WEEKLY_RHYTHM_FRIDAY` | `kettlebell` | Hard weekly rhythm sport for Friday. |
+| `COACH_WEEKLY_RHYTHM_SATURDAY` | `running` | Hard weekly rhythm sport for Saturday. |
+| `COACH_WEEKLY_RHYTHM_SUNDAY` | `running` | Hard weekly rhythm sport for Sunday. |
+| `COACH_READINESS_WEIGHT_SLEEP` | `0.30` | Weight of today's sleep component. |
+| `COACH_READINESS_WEIGHT_HRV` | `0.35` | Weight of today's HRV component. |
+| `COACH_READINESS_WEIGHT_LOAD` | `0.35` | Weight of Runalyze training load component. |
+| `COACH_READINESS_WEIGHT_SLEEP_TREND` | `0.10` | Weight of the seven-day sleep trend component. |
+| `COACH_READINESS_WEIGHT_HRV_TREND` | `0.10` | Weight of the seven-day HRV trend component. |
+| `COACH_READINESS_THRESHOLD_HIGH` | `80` | Minimum score for `HIGH` readiness. |
+| `COACH_READINESS_THRESHOLD_MODERATE` | `55` | Minimum score for `MODERATE` readiness. |
+| `COACH_READINESS_HARD_SESSION_PENALTY` | `10` | Readiness penalty for a hard session within 24 hours. |
+| `COACH_READINESS_HARD_SESSION_DURATION_MINUTES` | `90` | Duration threshold marking a recent activity as hard. |
+| `COACH_READINESS_HARD_SESSION_LOAD` | `100` | Training load threshold marking a recent activity as hard. |
+| `COACH_READINESS_TREND_MIN_VALID_DAYS` | `4` | Minimum valid days in the seven-day window for a trend component. |
+| `COACH_REQUIRED_METRICS` | `sleep,hrv` | Comma-separated required metric groups (`sleep`, `hrv`, `training-load`, `activities`) before publication. |
+| `COACH_DOSE_ADJUSTMENT_LOW_READINESS_ACTION` | `reduce` | `reduce` or `omit` for low/unknown readiness; moderate/high never exceed baseline. |
+| `TZ` | `Europe/Berlin` (compose only) | Container timezone mirroring `COACH_TIMEZONE`. |
+| `JAVA_TOOL_OPTIONS` | `-XX:MaxRAMPercentage=75.0` (compose) | Optional JVM options, e.g. memory tuning on a NAS. |
+
+The scheduler can be disabled with `QUARKUS_SCHEDULER_ENABLED=false` (it is disabled in the test
+profile).
 
 ## Docker / NAS deployment
 
 ```bash
 cp .env.example .env
-# Edit .env and set RUNALYZE_MCP_URL and RUNALYZE_MCP_API_KEY
+# Edit .env: set RUNALYZE_MCP_URL, RUNALYZE_MCP_API_KEY and a long random COACH_API_TOKEN
 docker compose up -d --build
 
 # Follow logs
@@ -362,18 +345,14 @@ Notes:
 
 - The multi-stage `Dockerfile` builds the Quarkus fast-jar with JDK 21 (including tests) and runs it
   on a JRE 21 image as non-root user `1001`.
-- The runtime image contains `curl`, which is used by the Compose health check against
-  `/api/health`.
-- `host.docker.internal` is mapped to the Docker host via `extra_hosts`, so an MCP server running on
-  the NAS host can be reached with the default `RUNALYZE_MCP_URL`. If the MCP server runs as another
-  container in the same Compose network, use its service name instead.
-- The Compose file has no external dependencies; state is kept in memory only, so no volumes are
-  required at this stage.
-
-## Next steps
-
-- Implement `RunalyzeMetricsProvider`: call the Runalyze MCP tools (e.g. sleep, HRV, training load,
-  recent activities) through `McpClient` and map their JSON responses to the domain models. Tool
-  names and parameters may be externalized into configuration.
-- Persist the latest recommendation and expose it via `GET /api/coach/recommendation` (optional).
-- Add authentication/network restrictions if the API is exposed beyond the local NAS network.
+- The runtime image contains `curl`, used by the Compose health check against `/api/health`.
+- The Compose file forwards the full coach and Runalyze configuration surface from `.env`; invalid
+  configuration or a blank `COACH_API_TOKEN` prevents startup.
+- `${COACH_DATA_DIR:-./data}` on the host is bind-mounted to `/data` in the container and holds
+  `latest-recommendation.json` and `schedule-exceptions.json`. Ensure the directory is writable by
+  UID `1001`; data survives container restarts and upgrades.
+- `host.docker.internal` is mapped to the Docker host via `extra_hosts`, so a local MCP server can
+  be reached if needed. If the MCP server runs as another Compose service, use its service name in
+  `RUNALYZE_MCP_URL`.
+- Coach endpoints are authenticated; expose them only on trusted networks or behind a TLS reverse
+  proxy. `/api/health` remains open for health checks.

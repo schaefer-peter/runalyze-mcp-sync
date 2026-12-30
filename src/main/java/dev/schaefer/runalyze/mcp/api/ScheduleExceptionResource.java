@@ -20,7 +20,6 @@ import jakarta.ws.rs.core.Response;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.List;
-import java.util.Locale;
 
 /**
  * Authenticated endpoints to set, list, retrieve and clear date-specific schedule exceptions.
@@ -40,8 +39,12 @@ public class ScheduleExceptionResource {
     private static final String CONTRADICTORY_SCHEDULE_EXCEPTION = "CONTRADICTORY_SCHEDULE_EXCEPTION";
     private static final String SCHEDULE_EXCEPTION_NOT_FOUND = "SCHEDULE_EXCEPTION_NOT_FOUND";
 
+    private final ScheduleExceptionService service;
+
     @Inject
-    ScheduleExceptionService service;
+    public ScheduleExceptionResource(ScheduleExceptionService service) {
+        this.service = service;
+    }
 
     /**
      * Lists all stored schedule exceptions ordered by date.
@@ -62,7 +65,7 @@ public class ScheduleExceptionResource {
     @GET
     @Path("/{date}")
     public ScheduleExceptionEntry get(@PathParam("date") String rawDate) {
-        LocalDate date = parseDate(rawDate, INVALID_DATE);
+        LocalDate date = parseDate(rawDate);
         return service.findException(date).orElseThrow(
                 () -> new ApiException(Response.Status.NOT_FOUND, SCHEDULE_EXCEPTION_NOT_FOUND));
     }
@@ -80,7 +83,7 @@ public class ScheduleExceptionResource {
     public ScheduleExceptionEntry set(
             @PathParam("date") String rawDate,
             ScheduleExceptionRequest request) {
-        LocalDate date = parseDate(rawDate, INVALID_DATE);
+        LocalDate date = parseDate(rawDate);
         ScheduleExceptionEntry exception = toDomain(date, request);
         try {
             return service.setException(exception);
@@ -99,7 +102,7 @@ public class ScheduleExceptionResource {
     @DELETE
     @Path("/{date}")
     public Response clear(@PathParam("date") String rawDate) {
-        LocalDate date = parseDate(rawDate, INVALID_DATE);
+        LocalDate date = parseDate(rawDate);
         if (!service.clearException(date)) {
             throw new ApiException(Response.Status.NOT_FOUND, SCHEDULE_EXCEPTION_NOT_FOUND);
         }
@@ -113,61 +116,55 @@ public class ScheduleExceptionResource {
         ScheduleExceptionOutcome outcome = parseOutcome(request.outcome());
         String rawTargetDate = trimToNull(request.targetDate());
         String rawSport = trimToNull(request.sport());
-        return switch (outcome) {
-            case SKIP -> {
-                if (rawTargetDate != null || rawSport != null) {
-                    throw new ApiException(Response.Status.BAD_REQUEST, INVALID_SCHEDULE_EXCEPTION);
-                }
-                yield ScheduleExceptionEntry.skip(date);
-            }
-            case MOVE -> {
-                if (rawTargetDate == null || rawSport != null) {
-                    throw new ApiException(Response.Status.BAD_REQUEST, INVALID_SCHEDULE_EXCEPTION);
-                }
-                LocalDate targetDate = parseDate(rawTargetDate, INVALID_DATE);
-                if (targetDate.equals(date)) {
-                    throw new ApiException(
-                            Response.Status.CONFLICT, CONTRADICTORY_SCHEDULE_EXCEPTION);
-                }
-                yield ScheduleExceptionEntry.move(date, targetDate);
-            }
-            case SUBSTITUTE -> {
-                if (rawSport == null || rawTargetDate != null) {
-                    throw new ApiException(Response.Status.BAD_REQUEST, INVALID_SCHEDULE_EXCEPTION);
-                }
-                yield ScheduleExceptionEntry.substitute(date, parseSport(rawSport));
-            }
-        };
+        if (!outcome.acceptsTargetDate() && rawTargetDate != null) {
+            throw new ApiException(Response.Status.BAD_REQUEST, INVALID_SCHEDULE_EXCEPTION);
+        }
+        if (!outcome.acceptsSport() && rawSport != null) {
+            throw new ApiException(Response.Status.BAD_REQUEST, INVALID_SCHEDULE_EXCEPTION);
+        }
+        if (outcome.requiresTargetDate() && rawTargetDate == null) {
+            throw new ApiException(Response.Status.BAD_REQUEST, INVALID_SCHEDULE_EXCEPTION);
+        }
+        if (outcome.requiresSport() && rawSport == null) {
+            throw new ApiException(Response.Status.BAD_REQUEST, INVALID_SCHEDULE_EXCEPTION);
+        }
+        LocalDate targetDate = rawTargetDate == null ? null : parseDate(rawTargetDate);
+        Sport sport = rawSport == null ? null : parseSport(rawSport);
+        if (outcome == ScheduleExceptionOutcome.MOVE && date.equals(targetDate)) {
+            throw new ApiException(
+                    Response.Status.CONFLICT, CONTRADICTORY_SCHEDULE_EXCEPTION);
+        }
+        try {
+            return new ScheduleExceptionEntry(date, outcome, targetDate, sport);
+        } catch (IllegalArgumentException e) {
+            throw new ApiException(Response.Status.BAD_REQUEST, INVALID_SCHEDULE_EXCEPTION);
+        }
     }
 
     private ScheduleExceptionOutcome parseOutcome(String rawOutcome) {
-        String normalized = rawOutcome.trim().toUpperCase(Locale.ROOT);
         try {
-            return ScheduleExceptionOutcome.valueOf(normalized);
+            return ScheduleExceptionOutcome.parse(rawOutcome);
         } catch (IllegalArgumentException e) {
             throw new ApiException(Response.Status.BAD_REQUEST, INVALID_SCHEDULE_EXCEPTION);
         }
     }
 
     private Sport parseSport(String rawSport) {
-        String normalized = rawSport.trim().toUpperCase(Locale.ROOT)
-                .replace('-', '_')
-                .replace(' ', '_');
         try {
-            return Sport.valueOf(normalized);
+            return Sport.parse(rawSport);
         } catch (IllegalArgumentException e) {
             throw new ApiException(Response.Status.BAD_REQUEST, UNKNOWN_SPORT);
         }
     }
 
-    private LocalDate parseDate(String rawDate, String errorCode) {
+    private LocalDate parseDate(String rawDate) {
         if (rawDate == null || rawDate.isBlank()) {
-            throw new ApiException(Response.Status.BAD_REQUEST, errorCode);
+            throw new ApiException(Response.Status.BAD_REQUEST, INVALID_DATE);
         }
         try {
             return LocalDate.parse(rawDate.trim());
         } catch (DateTimeParseException e) {
-            throw new ApiException(Response.Status.BAD_REQUEST, errorCode);
+            throw new ApiException(Response.Status.BAD_REQUEST, INVALID_DATE);
         }
     }
 

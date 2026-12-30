@@ -1,5 +1,6 @@
 package dev.schaefer.runalyze.mcp.api;
 
+import dev.schaefer.runalyze.mcp.config.CoachDataDirectory;
 import dev.schaefer.runalyze.mcp.config.WeeklyRhythm;
 import dev.schaefer.runalyze.mcp.domain.Sport;
 import dev.schaefer.runalyze.mcp.mcp.FakeRunalyzeMcpServer;
@@ -32,9 +33,13 @@ class WeeklyRhythmConfigBindingTest {
     @Inject
     WeeklyRhythm weeklyRhythm;
 
+    @Inject
+    CoachDataDirectory dataDirectory;
+
     @BeforeEach
     void resetFakeMcpServer() {
         FakeRunalyzeMcpServer.reset();
+        TestDataFiles.deleteAll(dataDirectory);
     }
 
     @Test

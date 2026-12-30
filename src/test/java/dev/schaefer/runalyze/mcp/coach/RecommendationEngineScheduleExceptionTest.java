@@ -105,7 +105,16 @@ class RecommendationEngineScheduleExceptionTest {
 
     @Test
     void moveExceptionAffectsSourceAndTargetDatesWithoutCascadeOrDuplicateSession() {
-        RecommendationEngine engine = engineWithDefaultLikeRhythm();
+        WeeklyRhythm rhythm = WeeklyRhythm.parse(Map.of(
+                DayOfWeek.MONDAY, "kettlebell",
+                DayOfWeek.TUESDAY, "running",
+                DayOfWeek.WEDNESDAY, "rest",
+                DayOfWeek.THURSDAY, "running",
+                DayOfWeek.FRIDAY, "kettlebell",
+                DayOfWeek.SATURDAY, "running",
+                DayOfWeek.SUNDAY, "running"));
+        RecommendationEngine engine = TestEngines.engine(
+                ReadinessConfig.defaults(), rhythm, CoachLanguage.ENGLISH);
         List<ScheduleExceptionEntry> exceptions = List.of(ScheduleExceptionEntry.move(TUESDAY, WEDNESDAY));
 
         TrainingRecommendation source = engine.recommend(highMetrics(TUESDAY), exceptions);
@@ -137,7 +146,7 @@ class RecommendationEngineScheduleExceptionTest {
         assertEquals(Sport.RUNNING, targetDeviation.sourceSport());
         assertEquals(Sport.RUNNING, targetDeviation.effectiveSport());
         assertTrue(targetDeviation.explanation().contains("moved from 2026-12-29"));
-        assertTrue(targetDeviation.explanation().contains("supersedes the configured KETTLEBELL"));
+        assertTrue(targetDeviation.explanation().contains("rest day"));
         assertTrue(target.rationale().contains(targetDeviation.explanation()));
 
         TrainingRecommendation dayAfter = engine.recommend(highMetrics(THURSDAY), exceptions);
@@ -146,7 +155,8 @@ class RecommendationEngineScheduleExceptionTest {
 
         TrainingRecommendation nextWeekTarget = engine.recommend(
                 highMetrics(WEDNESDAY.plusDays(7)), exceptions);
-        assertEquals(Sport.KETTLEBELL, nextWeekTarget.primarySession().sport());
+        assertTrue(nextWeekTarget.restDay());
+        assertNull(nextWeekTarget.primarySession());
         assertNull(nextWeekTarget.scheduleDeviation());
 
         TrainingRecommendation nextWeekSource = engine.recommend(
@@ -160,7 +170,7 @@ class RecommendationEngineScheduleExceptionTest {
         WeeklyRhythm rhythm = WeeklyRhythm.parse(Map.of(
                 DayOfWeek.TUESDAY, "running",
                 DayOfWeek.FRIDAY, "rest"));
-        RecommendationEngine engine = new RecommendationEngine(
+        RecommendationEngine engine = TestEngines.engine(
                 ReadinessConfig.defaults(), rhythm, CoachLanguage.ENGLISH);
         LocalDate friday = LocalDate.of(2027, 1, 1);
         List<ScheduleExceptionEntry> exceptions = List.of(ScheduleExceptionEntry.move(TUESDAY, friday));
@@ -176,7 +186,7 @@ class RecommendationEngineScheduleExceptionTest {
     @Test
     void readinessAdjustmentAppliesToSubstitutedSportAfterExceptionResolution() {
         WeeklyRhythm rhythm = WeeklyRhythm.defaults();
-        RecommendationEngine reduceEngine = new RecommendationEngine(
+        RecommendationEngine reduceEngine = TestEngines.engine(
                 ReadinessConfig.defaults(), rhythm, DoseAdjustmentConfig.defaults(), CoachLanguage.ENGLISH);
         List<ScheduleExceptionEntry> exceptions = List.of(ScheduleExceptionEntry.substitute(TUESDAY, Sport.YOGA));
 
@@ -195,7 +205,7 @@ class RecommendationEngineScheduleExceptionTest {
         assertTrue(session.adjustmentReasons().stream()
                 .anyMatch(reason -> reason.explanation().contains("YOGA")));
 
-        RecommendationEngine omitEngine = new RecommendationEngine(
+        RecommendationEngine omitEngine = TestEngines.engine(
                 ReadinessConfig.defaults(), rhythm,
                 new DoseAdjustmentConfig(LowReadinessAction.OMIT), CoachLanguage.ENGLISH);
         TrainingRecommendation omitted = omitEngine.recommend(lowMetrics(TUESDAY), exceptions);
@@ -213,7 +223,7 @@ class RecommendationEngineScheduleExceptionTest {
 
     @Test
     void readinessAdjustmentAppliesToMovedInSessionOnTargetDate() {
-        RecommendationEngine omitEngine = new RecommendationEngine(
+        RecommendationEngine omitEngine = TestEngines.engine(
                 ReadinessConfig.defaults(),
                 WeeklyRhythm.defaults(),
                 new DoseAdjustmentConfig(LowReadinessAction.OMIT), CoachLanguage.ENGLISH);
@@ -231,6 +241,39 @@ class RecommendationEngineScheduleExceptionTest {
     }
 
     @Test
+    void skipAndMoveOutRestOutcomeWithMissingRequiredMetricsDoesNotBlockRecommendation() {
+        RecommendationEngine engine = TestEngines.engine(
+                ReadinessConfig.defaults(),
+                WeeklyRhythm.parse(Map.of(
+                        DayOfWeek.TUESDAY, "running",
+                        DayOfWeek.WEDNESDAY, "rest")),
+                CoachLanguage.ENGLISH);
+        List<ScheduleExceptionEntry> skip = List.of(ScheduleExceptionEntry.skip(TUESDAY));
+
+        TrainingRecommendation skipped = engine.recommend(TrainingMetrics.empty(TUESDAY), skip);
+
+        assertEquals(ReadinessLevel.UNKNOWN, skipped.readiness());
+        assertFalse(skipped.restDay());
+        assertNull(skipped.primarySession());
+        assertEquals(ScheduleExceptionOutcome.SKIP, skipped.scheduleDeviation().outcome());
+        assertEquals(4, skipped.missingMetrics().size());
+        assertTrue(skipped.rationale().stream()
+                .anyMatch(reason -> reason.contains("No sleep, HRV or training load data")));
+        assertTrue(skipped.rationale().stream()
+                .anyMatch(reason -> reason.contains("not medical advice")));
+
+        List<ScheduleExceptionEntry> move = List.of(
+                ScheduleExceptionEntry.move(TUESDAY, WEDNESDAY));
+        TrainingRecommendation movedOut = engine.recommend(TrainingMetrics.empty(TUESDAY), move);
+
+        assertEquals(ReadinessLevel.UNKNOWN, movedOut.readiness());
+        assertFalse(movedOut.restDay());
+        assertNull(movedOut.primarySession());
+        assertEquals(ScheduleExceptionOutcome.MOVE, movedOut.scheduleDeviation().outcome());
+        assertEquals(4, movedOut.missingMetrics().size());
+    }
+
+    @Test
     void scheduleDeviationSurvivesJsonSerializationRoundTrip() {
         RecommendationEngine engine = engineWithDefaultLikeRhythm();
         TrainingRecommendation recommendation = engine.recommend(
@@ -245,7 +288,7 @@ class RecommendationEngineScheduleExceptionTest {
     }
 
     private RecommendationEngine engineWithDefaultLikeRhythm() {
-        return new RecommendationEngine(
+        return TestEngines.engine(
                 ReadinessConfig.defaults(),
                 WeeklyRhythm.parse(Map.of(
                         DayOfWeek.MONDAY, "kettlebell",

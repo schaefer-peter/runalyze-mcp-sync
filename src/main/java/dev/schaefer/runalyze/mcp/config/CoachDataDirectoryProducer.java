@@ -1,7 +1,6 @@
 package dev.schaefer.runalyze.mcp.config;
 
 import io.quarkus.runtime.Startup;
-import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Produces;
 import jakarta.inject.Inject;
@@ -18,18 +17,13 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 @ApplicationScoped
 public class CoachDataDirectoryProducer {
 
-    private final String rawDataDir;
-    private CoachDataDirectory directory;
+    private final CoachDataDirectory directory;
 
     @Inject
     public CoachDataDirectoryProducer(
-            @ConfigProperty(name = "coach.data-dir", defaultValue = "./data") String dataDir) {
-        this.rawDataDir = dataDir;
-    }
-
-    @PostConstruct
-    void validate() {
-        this.directory = CoachDataDirectory.parse(rawDataDir);
+            @ConfigProperty(name = "coach.data-dir", defaultValue = CoachDataDirectory.DEFAULT_RAW)
+            String dataDir) {
+        this.directory = CoachDataDirectory.parse(dataDir);
     }
 
     /**

@@ -1,10 +1,12 @@
 package dev.schaefer.runalyze.mcp.api;
 
+import dev.schaefer.runalyze.mcp.config.CoachDataDirectory;
 import dev.schaefer.runalyze.mcp.mcp.FakeRunalyzeMcpServer;
 import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.junit.QuarkusTestProfile;
 import io.quarkus.test.junit.TestProfile;
+import jakarta.inject.Inject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -20,9 +22,13 @@ import static org.hamcrest.Matchers.hasItem;
 @TestProfile(CoachLocalizationEnglishApiTest.EnglishProfile.class)
 class CoachLocalizationEnglishApiTest {
 
+    @Inject
+    CoachDataDirectory dataDirectory;
+
     @BeforeEach
     void resetFakeMcpServer() {
         FakeRunalyzeMcpServer.reset();
+        TestDataFiles.deleteAll(dataDirectory);
     }
 
     @Test
@@ -39,6 +45,7 @@ class CoachLocalizationEnglishApiTest {
                 .body("rationale", hasItem(containsString("Weekly rhythm: RUNNING on TUESDAY")))
                 .body("rationale", hasItem(containsString("Seven-day sleep trend")))
                 .body("rationale", hasItem(containsString("provisional")))
+                .body("rationale", hasItem(containsString("not medical advice")))
                 .body("components[0].component", equalTo("SLEEP"))
                 .body("components[0].assessment", containsString("Sleep:"))
                 .body("primarySession.sport", equalTo("RUNNING"))

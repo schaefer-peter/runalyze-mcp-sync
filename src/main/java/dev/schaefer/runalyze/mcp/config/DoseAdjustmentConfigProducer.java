@@ -21,7 +21,9 @@ public class DoseAdjustmentConfigProducer {
 
     @Inject
     public DoseAdjustmentConfigProducer(
-            @ConfigProperty(name = "coach.dose-adjustment.low-readiness-action", defaultValue = "reduce")
+            @ConfigProperty(
+                    name = "coach.dose-adjustment.low-readiness-action",
+                    defaultValue = DoseAdjustmentConfig.DEFAULT_LOW_READINESS_ACTION)
             String lowReadinessAction) {
         this.config = new DoseAdjustmentConfig(LowReadinessAction.parse(lowReadinessAction));
     }

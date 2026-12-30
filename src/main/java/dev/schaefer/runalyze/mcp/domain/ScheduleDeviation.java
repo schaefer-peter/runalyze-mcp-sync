@@ -33,29 +33,6 @@ public record ScheduleDeviation(
         if (explanation == null || explanation.isBlank()) {
             throw new IllegalArgumentException("explanation must not be blank");
         }
-        switch (outcome) {
-            case SKIP -> {
-                if (targetDate != null || effectiveSport != null) {
-                    throw new IllegalArgumentException(
-                            "SKIP deviation must not carry targetDate or effectiveSport");
-                }
-            }
-            case SUBSTITUTE -> {
-                if (targetDate != null || effectiveSport == null) {
-                    throw new IllegalArgumentException(
-                            "SUBSTITUTE deviation requires effectiveSport and no targetDate");
-                }
-            }
-            case MOVE -> {
-                if (targetDate == null || targetDate.equals(exceptionDate)) {
-                    throw new IllegalArgumentException(
-                            "MOVE deviation requires a distinct targetDate");
-                }
-                if (effectiveSport != null && effectiveSport != sourceSport) {
-                    throw new IllegalArgumentException(
-                            "MOVE deviation effectiveSport must match the moved sourceSport");
-                }
-            }
-        }
+        outcome.validateDeviation(exceptionDate, targetDate, sourceSport, effectiveSport);
     }
 }

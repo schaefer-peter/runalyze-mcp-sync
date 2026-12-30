@@ -13,8 +13,6 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -42,8 +40,8 @@ class CoachMissingDataApiTest {
     }
 
     @BeforeEach
-    void resetState() throws IOException {
-        Files.deleteIfExists(dataDirectory.path().resolve(LatestRecommendationStore.FILE_NAME));
+    void resetState() {
+        TestDataFiles.deleteAll(dataDirectory);
     }
 
     @Test

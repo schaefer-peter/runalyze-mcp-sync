@@ -1,5 +1,7 @@
 package dev.schaefer.runalyze.mcp.config;
 
+import dev.schaefer.runalyze.mcp.domain.EnumParsing;
+
 import java.util.Locale;
 
 /**
@@ -10,24 +12,16 @@ import java.util.Locale;
  */
 public enum CoachLanguage {
 
-    GERMAN("de", Locale.GERMAN),
-    ENGLISH("en", Locale.ENGLISH);
+    GERMAN(Locale.GERMAN),
+    ENGLISH(Locale.ENGLISH);
 
-    private final String tag;
+    /** Default configured language tag. */
+    public static final String DEFAULT_TAG = "de";
+
     private final Locale locale;
 
-    CoachLanguage(String tag, Locale locale) {
-        this.tag = tag;
+    CoachLanguage(Locale locale) {
         this.locale = locale;
-    }
-
-    /**
-     * Returns the language tag of this supported language.
-     *
-     * @return language tag ({@code de} or {@code en})
-     */
-    public String tag() {
-        return tag;
     }
 
     /**
@@ -49,11 +43,8 @@ public enum CoachLanguage {
      * @return supported coach language
      */
     public static CoachLanguage resolve(String rawValue) {
-        if (rawValue == null) {
-            return ENGLISH;
-        }
-        String normalized = rawValue.trim().toLowerCase(Locale.ROOT);
-        if ("de".equals(normalized)) {
+        String normalized = EnumParsing.normalize(rawValue);
+        if (DEFAULT_TAG.equalsIgnoreCase(normalized)) {
             return GERMAN;
         }
         return ENGLISH;

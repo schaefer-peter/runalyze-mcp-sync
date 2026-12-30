@@ -33,6 +33,13 @@ import java.util.stream.Collectors;
 @ApplicationScoped
 public class RunalyzeMcpClient implements McpClient {
 
+    /** Default official Runalyze MCP endpoint URL. */
+    public static final String DEFAULT_URL = "https://runalyze.com/mcp";
+    /** Default MCP request timeout in milliseconds. */
+    public static final String DEFAULT_REQUEST_TIMEOUT_MS = "15000";
+    /** Default MCP connection timeout in milliseconds. */
+    public static final String DEFAULT_CONNECT_TIMEOUT_MS = "5000";
+
     private static final Logger LOG = Logger.getLogger(RunalyzeMcpClient.class);
     private static final String DEFAULT_ENDPOINT = "/mcp";
     private static final String CLIENT_NAME = "runalyze-mcp-sync";
@@ -47,11 +54,15 @@ public class RunalyzeMcpClient implements McpClient {
 
     @Inject
     public RunalyzeMcpClient(
-            @ConfigProperty(name = "runalyze.mcp.url") String url,
+            @ConfigProperty(name = "runalyze.mcp.url", defaultValue = DEFAULT_URL) String url,
             @ConfigProperty(name = "runalyze.mcp.api-key") Optional<String> apiKey,
-            @ConfigProperty(name = "runalyze.mcp.request-timeout-ms", defaultValue = "15000")
+            @ConfigProperty(
+                    name = "runalyze.mcp.request-timeout-ms",
+                    defaultValue = DEFAULT_REQUEST_TIMEOUT_MS)
             long requestTimeoutMillis,
-            @ConfigProperty(name = "runalyze.mcp.connect-timeout-ms", defaultValue = "5000")
+            @ConfigProperty(
+                    name = "runalyze.mcp.connect-timeout-ms",
+                    defaultValue = DEFAULT_CONNECT_TIMEOUT_MS)
             long connectTimeoutMillis) {
         this(
                 url,
