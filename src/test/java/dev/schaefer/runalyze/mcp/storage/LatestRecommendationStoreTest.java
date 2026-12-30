@@ -99,6 +99,7 @@ class LatestRecommendationStoreTest {
                 List.of(MetricGroup.ACTIVITIES),
                 null,
                 omission,
+                null,
                 List.of(),
                 GENERATED_AT);
 
@@ -138,6 +139,7 @@ class LatestRecommendationStoreTest {
                 List.of(),
                 List.of(),
                 List.of(),
+                null,
                 null,
                 null,
                 List.of(),
@@ -219,6 +221,7 @@ class LatestRecommendationStoreTest {
                         ReadinessComponentType.SLEEP_TREND, true, 5, 7, 4, "Seven-day sleep trend.")),
                 List.of(MetricGroup.TRAINING_LOAD),
                 primary,
+                null,
                 null,
                 optional,
                 GENERATED_AT);

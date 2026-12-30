@@ -23,6 +23,7 @@ import java.util.List;
  * @param missingMetrics   metric groups that were unavailable when the recommendation was generated
  * @param primarySession   primary session for the day, {@code null} on rest days or omitted sessions
  * @param omittedSession   transparency record when readiness omitted the configured session
+ * @param scheduleDeviation applied schedule exception deviation, {@code null} when unaffected
  * @param optionalSessions optional sessions, always empty in v1
  * @param generatedAt      generation timestamp
  */
@@ -39,6 +40,7 @@ public record TrainingRecommendation(
         List<MetricGroup> missingMetrics,
         SessionSuggestion primarySession,
         SessionOmission omittedSession,
+        ScheduleDeviation scheduleDeviation,
         List<SessionSuggestion> optionalSessions,
         Instant generatedAt) {
 

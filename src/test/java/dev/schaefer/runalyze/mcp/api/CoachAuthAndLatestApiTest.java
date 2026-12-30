@@ -163,6 +163,7 @@ class CoachAuthAndLatestApiTest {
                                 AdjustmentReasonCode.LOW_READINESS_REDUCED_DOSE,
                                 "Low readiness: reduced KETTLEBELL dose from 25 min to 20 min."))),
                 null,
+                null,
                 List.of(),
                 Instant.parse("2026-12-28T06:00:00Z"));
         new LatestRecommendationStore(dataDirectory).save(persisted);
