@@ -20,28 +20,29 @@ public class TrainingCoach {
     private static final ZoneId DEFAULT_ZONE = ZoneId.of("Europe/Berlin");
 
     private final MetricsProvider metricsProvider;
-    private final RecommendationEngine recommendationEngine;
+    private final RecommendationGenerator recommendationGenerator;
     private final Clock clock;
     private final ZoneId zoneId;
 
     /**
      * Creates a coach with the default timezone and system clock.
      *
-     * @param metricsProvider      source of training metrics
-     * @param recommendationEngine engine deriving the recommendation
+     * @param metricsProvider       source of training metrics
+     * @param recommendationGenerator generates the recommendation
      */
-    public TrainingCoach(MetricsProvider metricsProvider, RecommendationEngine recommendationEngine) {
-        this(metricsProvider, recommendationEngine, Clock.system(DEFAULT_ZONE), DEFAULT_ZONE);
+    public TrainingCoach(
+            MetricsProvider metricsProvider, RecommendationGenerator recommendationGenerator) {
+        this(metricsProvider, recommendationGenerator, Clock.system(DEFAULT_ZONE), DEFAULT_ZONE);
     }
 
     @Inject
     public TrainingCoach(
             MetricsProvider metricsProvider,
-            RecommendationEngine recommendationEngine,
+            RecommendationGenerator recommendationGenerator,
             Clock clock,
             ZoneId zoneId) {
         this.metricsProvider = metricsProvider;
-        this.recommendationEngine = recommendationEngine;
+        this.recommendationGenerator = recommendationGenerator;
         this.clock = clock;
         this.zoneId = zoneId;
     }
@@ -54,7 +55,7 @@ public class TrainingCoach {
     public TrainingRecommendation generateDailyRecommendation() {
         LocalDate today = clock.instant().atZone(zoneId).toLocalDate();
         TrainingMetrics metrics = metricsProvider.loadMetrics(today);
-        TrainingRecommendation recommendation = recommendationEngine.recommend(metrics);
+        TrainingRecommendation recommendation = recommendationGenerator.recommend(metrics);
         LOG.infof("Daily recommendation for %s: readiness=%s, score=%d, sessions=%d",
                 recommendation.date(),
                 recommendation.readiness(),

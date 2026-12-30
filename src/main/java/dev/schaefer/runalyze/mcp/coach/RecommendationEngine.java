@@ -2,6 +2,7 @@ package dev.schaefer.runalyze.mcp.coach;
 
 import dev.schaefer.runalyze.mcp.config.ReadinessConfig;
 import dev.schaefer.runalyze.mcp.domain.ActivitySummary;
+import dev.schaefer.runalyze.mcp.domain.HrvHistory;
 import dev.schaefer.runalyze.mcp.domain.HrvMetrics;
 import dev.schaefer.runalyze.mcp.domain.Intensity;
 import dev.schaefer.runalyze.mcp.domain.MetricGroup;
@@ -10,19 +11,23 @@ import dev.schaefer.runalyze.mcp.domain.ReadinessComponentType;
 import dev.schaefer.runalyze.mcp.domain.ReadinessLevel;
 import dev.schaefer.runalyze.mcp.domain.ReadinessSource;
 import dev.schaefer.runalyze.mcp.domain.SessionSuggestion;
+import dev.schaefer.runalyze.mcp.domain.SleepHistory;
 import dev.schaefer.runalyze.mcp.domain.SleepMetrics;
 import dev.schaefer.runalyze.mcp.domain.Sport;
 import dev.schaefer.runalyze.mcp.domain.TrainingLoadMetrics;
 import dev.schaefer.runalyze.mcp.domain.TrainingMetrics;
 import dev.schaefer.runalyze.mcp.domain.TrainingRecommendation;
+import dev.schaefer.runalyze.mcp.domain.TrendAssessment;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -33,9 +38,10 @@ import java.util.Objects;
  * and renormalised over the components that are actually present.
  */
 @ApplicationScoped
-public class RecommendationEngine {
+public class RecommendationEngine implements RecommendationGenerator {
 
     private static final int NEUTRAL_SCORE = 50;
+    private static final int TREND_WINDOW_DAYS = 7;
     private static final ReadinessConfig DEFAULT_CONFIG = ReadinessConfig.defaults();
 
     private final ReadinessConfig config;
@@ -63,6 +69,7 @@ public class RecommendationEngine {
      * @param metrics metrics snapshot, must not be {@code null}
      * @return daily training recommendation
      */
+    @Override
     public TrainingRecommendation recommend(TrainingMetrics metrics) {
         Objects.requireNonNull(metrics, "metrics must not be null");
 
@@ -90,6 +97,15 @@ public class RecommendationEngine {
                     ReadinessComponentType.TRAINING_LOAD, score.score(), config.loadWeight(), score.assessment()));
         }
 
+        TrendResult sleepTrend = assessSleepTrend(metrics);
+        TrendResult hrvTrend = assessHrvTrend(metrics);
+        List<TrendAssessment> trends = List.of(sleepTrend.assessment(), hrvTrend.assessment());
+        List<String> trendRationale = new ArrayList<>();
+        trendRationale.add(sleepTrend.explanation());
+        trendRationale.add(hrvTrend.explanation());
+        addTrendComponent(scoredComponents, sleepTrend);
+        addTrendComponent(scoredComponents, hrvTrend);
+
         List<MetricGroup> missingMetrics = missingMetrics(metrics, scoredComponents);
         List<MetricGroup> missingRequired = config.requiredMetrics().stream()
                 .filter(missingMetrics::contains)
@@ -101,7 +117,7 @@ public class RecommendationEngine {
         Double providedReadiness = metrics.runalyzeReadiness();
         if (providedReadiness != null && Double.isFinite(providedReadiness)) {
             return recommendFromRunalyze(
-                    metrics, providedReadiness, missingMetrics);
+                    metrics, providedReadiness, missingMetrics, trends, trendRationale);
         }
 
         double totalWeight = scoredComponents.stream()
@@ -122,6 +138,7 @@ public class RecommendationEngine {
         } else if (!missingMetrics.isEmpty()) {
             rationale.add("Missing optional metric groups: " + missingLabels(missingMetrics) + ".");
         }
+        rationale.addAll(trendRationale);
 
         List<ReadinessComponent> components = noMetricData
                 ? List.of()
@@ -149,13 +166,18 @@ public class RecommendationEngine {
                 summaryFor(readiness),
                 rationale,
                 components,
+                trends,
                 missingMetrics,
                 sessions,
                 Instant.now());
     }
 
     private TrainingRecommendation recommendFromRunalyze(
-            TrainingMetrics metrics, double providedReadiness, List<MetricGroup> missingMetrics) {
+            TrainingMetrics metrics,
+            double providedReadiness,
+            List<MetricGroup> missingMetrics,
+            List<TrendAssessment> trends,
+            List<String> trendRationale) {
         int score = (int) Math.round(clamp(providedReadiness, 0.0, 100.0));
         ReadinessLevel readiness = classify(false, score);
         List<String> rationale = new ArrayList<>();
@@ -164,6 +186,7 @@ public class RecommendationEngine {
         if (!missingMetrics.isEmpty()) {
             rationale.add("Missing optional metric groups: " + missingLabels(missingMetrics) + ".");
         }
+        rationale.addAll(trendRationale);
         List<SessionSuggestion> sessions = switch (readiness) {
             case LOW -> recoverySessions();
             case MODERATE -> balancedSessions();
@@ -178,9 +201,167 @@ public class RecommendationEngine {
                 summaryFor(readiness),
                 rationale,
                 List.of(),
+                trends,
                 missingMetrics,
                 sessions,
                 Instant.now());
+    }
+
+    private void addTrendComponent(List<ScoredComponent> scoredComponents, TrendResult trend) {
+        if (trend.component() != null) {
+            scoredComponents.add(trend.component());
+        }
+    }
+
+    private TrendResult assessSleepTrend(TrainingMetrics metrics) {
+        LocalDate today = metrics.date();
+        if (today == null) {
+            return unavailableTrend(
+                    ReadinessComponentType.SLEEP_TREND, 0, "Sleep trend unavailable: reference date missing.");
+        }
+        LocalDate windowStart = today.minusDays(TREND_WINDOW_DAYS);
+        LocalDate windowEnd = today.minusDays(1);
+        Map<LocalDate, SleepMetrics> validNights = new LinkedHashMap<>();
+        SleepHistory history = metrics.sleepHistory();
+        if (history != null) {
+            for (SleepMetrics night : history.nights()) {
+                if (night == null || night.date() == null) {
+                    continue;
+                }
+                if (night.date().isBefore(windowStart) || night.date().isAfter(windowEnd)) {
+                    continue;
+                }
+                if (night.durationHours() == null && night.qualityScore() == null) {
+                    continue;
+                }
+                validNights.putIfAbsent(night.date(), night);
+            }
+        }
+        int validDays = validNights.size();
+        if (validDays < config.trendMinValidDays()) {
+            String explanation = String.format(Locale.ROOT,
+                    "Sleep trend unavailable: %d of %d valid nights, minimum %d required.",
+                    validDays, TREND_WINDOW_DAYS, config.trendMinValidDays());
+            return unavailableTrend(ReadinessComponentType.SLEEP_TREND, validDays, explanation);
+        }
+        double averageScore = validNights.values().stream()
+                .mapToDouble(this::sleepScore)
+                .average()
+                .orElse(0.0);
+        String explanation = String.format(Locale.ROOT,
+                "Seven-day sleep trend (D-7 to D-1): %d/%d valid nights, average score %.1f/100 (%s).",
+                validDays, TREND_WINDOW_DAYS, averageScore, sleepTrendTendency(averageScore));
+        TrendAssessment assessment = new TrendAssessment(
+                ReadinessComponentType.SLEEP_TREND,
+                true,
+                validDays,
+                TREND_WINDOW_DAYS,
+                config.trendMinValidDays(),
+                explanation);
+        ScoredComponent component = new ScoredComponent(
+                ReadinessComponentType.SLEEP_TREND,
+                averageScore,
+                config.sleepTrendWeight(),
+                explanation);
+        return new TrendResult(assessment, component, explanation);
+    }
+
+    private TrendResult assessHrvTrend(TrainingMetrics metrics) {
+        LocalDate today = metrics.date();
+        if (today == null) {
+            return unavailableTrend(
+                    ReadinessComponentType.HRV_TREND, 0, "HRV trend unavailable: reference date missing.");
+        }
+        LocalDate windowStart = today.minusDays(TREND_WINDOW_DAYS);
+        LocalDate windowEnd = today.minusDays(1);
+        Map<LocalDate, HrvMetrics> validDays = new LinkedHashMap<>();
+        HrvHistory history = metrics.hrvHistory();
+        if (history != null) {
+            for (HrvMetrics measurement : history.measurements()) {
+                if (measurement == null || measurement.date() == null) {
+                    continue;
+                }
+                if (measurement.date().isBefore(windowStart)
+                        || measurement.date().isAfter(windowEnd)) {
+                    continue;
+                }
+                if (measurement.rmssdMs() == null || !Double.isFinite(measurement.rmssdMs())) {
+                    continue;
+                }
+                validDays.putIfAbsent(measurement.date(), measurement);
+            }
+        }
+        int validCount = validDays.size();
+        if (validCount < config.trendMinValidDays()) {
+            String explanation = String.format(Locale.ROOT,
+                    "HRV trend unavailable: %d of %d valid days, minimum %d required.",
+                    validCount, TREND_WINDOW_DAYS, config.trendMinValidDays());
+            return unavailableTrend(ReadinessComponentType.HRV_TREND, validCount, explanation);
+        }
+        Double baseline = hrvBaseline(history, metrics.hrv());
+        if (baseline == null) {
+            String explanation = String.format(Locale.ROOT,
+                    "HRV trend unavailable: %d of %d valid days but HRV baseline is missing.",
+                    validCount, TREND_WINDOW_DAYS);
+            return unavailableTrend(ReadinessComponentType.HRV_TREND, validCount, explanation);
+        }
+        double averageRmssd = validDays.values().stream()
+                .mapToDouble(HrvMetrics::rmssdMs)
+                .average()
+                .orElse(0.0);
+        double ratio = averageRmssd / baseline;
+        HrvRatio rated = rateHrvRatio(ratio);
+        String explanation = String.format(Locale.ROOT,
+                "Seven-day HRV trend (D-7 to D-1): %d/%d valid days, average rMSSD %.0f ms "
+                        + "vs. baseline %.0f ms (ratio %.2f, %s).",
+                validCount, TREND_WINDOW_DAYS, averageRmssd, baseline, ratio, rated.assessment());
+        TrendAssessment assessment = new TrendAssessment(
+                ReadinessComponentType.HRV_TREND,
+                true,
+                validCount,
+                TREND_WINDOW_DAYS,
+                config.trendMinValidDays(),
+                explanation);
+        ScoredComponent component = new ScoredComponent(
+                ReadinessComponentType.HRV_TREND,
+                rated.score(),
+                config.hrvTrendWeight(),
+                explanation);
+        return new TrendResult(assessment, component, explanation);
+    }
+
+    private Double hrvBaseline(HrvHistory history, HrvMetrics todayHrv) {
+        if (history != null && history.baselineMs() != null
+                && Double.isFinite(history.baselineMs()) && history.baselineMs() > 0) {
+            return history.baselineMs();
+        }
+        if (todayHrv != null && todayHrv.baselineMs() != null
+                && Double.isFinite(todayHrv.baselineMs()) && todayHrv.baselineMs() > 0) {
+            return todayHrv.baselineMs();
+        }
+        return null;
+    }
+
+    private TrendResult unavailableTrend(
+            ReadinessComponentType type, int validDays, String explanation) {
+        TrendAssessment assessment = new TrendAssessment(
+                type,
+                false,
+                validDays,
+                TREND_WINDOW_DAYS,
+                config.trendMinValidDays(),
+                explanation);
+        return new TrendResult(assessment, null, explanation);
+    }
+
+    private String sleepTrendTendency(double averageScore) {
+        if (averageScore >= 80.0) {
+            return "positive";
+        }
+        if (averageScore >= 55.0) {
+            return "stable";
+        }
+        return "low";
     }
 
     private List<MetricGroup> missingMetrics(
@@ -217,21 +398,30 @@ public class RecommendationEngine {
         Double quality = sleep.qualityScore();
         Double duration = sleep.durationHours();
 
-        double score;
+        double score = sleepScore(sleep);
         String assessment;
         if (quality != null && duration != null) {
-            score = (clamp(quality, 0.0, 100.0) + durationScore(duration)) / 2.0;
             assessment = String.format(Locale.ROOT,
                     "Sleep: %.1f h with a quality score of %.0f/100.", duration, quality);
         } else if (quality != null) {
-            score = clamp(quality, 0.0, 100.0);
             assessment = String.format(Locale.ROOT, "Sleep quality: %.0f/100 (duration unknown).", quality);
         } else {
-            score = durationScore(duration);
             assessment = String.format(Locale.ROOT, "Sleep duration: %.1f h (quality unknown).", duration);
         }
         rationale.add(assessment);
         return new ComponentScore(score, assessment);
+    }
+
+    private double sleepScore(SleepMetrics sleep) {
+        Double quality = sleep.qualityScore();
+        Double duration = sleep.durationHours();
+        if (quality != null && duration != null) {
+            return (clamp(quality, 0.0, 100.0) + durationScore(duration)) / 2.0;
+        }
+        if (quality != null) {
+            return clamp(quality, 0.0, 100.0);
+        }
+        return durationScore(duration);
     }
 
     private double durationScore(double hours) {
@@ -252,29 +442,28 @@ public class RecommendationEngine {
 
     private ComponentScore scoreHrv(HrvMetrics hrv, List<String> rationale) {
         double ratio = hrv.rmssdMs() / hrv.baselineMs();
-        double score;
-        String assessment;
-        if (ratio >= 1.1) {
-            score = 100.0;
-            assessment = "clearly above baseline";
-        } else if (ratio >= 1.0) {
-            score = 90.0;
-            assessment = "at or above baseline";
-        } else if (ratio >= 0.95) {
-            score = 75.0;
-            assessment = "slightly below baseline";
-        } else if (ratio >= 0.90) {
-            score = 55.0;
-            assessment = "below baseline";
-        } else {
-            score = 30.0;
-            assessment = "clearly below baseline";
-        }
+        HrvRatio rated = rateHrvRatio(ratio);
         String text = String.format(Locale.ROOT,
                 "HRV: rMSSD %.0f ms vs. baseline %.0f ms (ratio %.2f, %s).",
-                hrv.rmssdMs(), hrv.baselineMs(), ratio, assessment);
+                hrv.rmssdMs(), hrv.baselineMs(), ratio, rated.assessment());
         rationale.add(text);
-        return new ComponentScore(score, text);
+        return new ComponentScore(rated.score(), text);
+    }
+
+    private HrvRatio rateHrvRatio(double ratio) {
+        if (ratio >= 1.1) {
+            return new HrvRatio(100.0, "clearly above baseline");
+        }
+        if (ratio >= 1.0) {
+            return new HrvRatio(90.0, "at or above baseline");
+        }
+        if (ratio >= 0.95) {
+            return new HrvRatio(75.0, "slightly below baseline");
+        }
+        if (ratio >= 0.90) {
+            return new HrvRatio(55.0, "below baseline");
+        }
+        return new HrvRatio(30.0, "clearly below baseline");
     }
 
     private ComponentScore scoreLoad(TrainingLoadMetrics load, List<String> rationale) {
@@ -475,6 +664,13 @@ public class RecommendationEngine {
     }
 
     private record ComponentScore(double score, String assessment) {
+    }
+
+    private record HrvRatio(double score, String assessment) {
+    }
+
+    private record TrendResult(
+            TrendAssessment assessment, ScoredComponent component, String explanation) {
     }
 
     private record ScoredComponent(
