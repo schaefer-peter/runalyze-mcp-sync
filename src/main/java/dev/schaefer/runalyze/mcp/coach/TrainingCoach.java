@@ -29,6 +29,7 @@ public class TrainingCoach {
     private final Clock clock;
     private final ZoneId zoneId;
     private final RecommendationStore recommendationStore;
+    private final Object publicationLock = new Object();
 
     @Inject
     ScheduleExceptionStore scheduleExceptionStore;
@@ -68,7 +69,7 @@ public class TrainingCoach {
         List<ScheduleExceptionEntry> scheduleExceptions = scheduleExceptionStore.loadAll();
         TrainingRecommendation recommendation =
                 recommendationGenerator.recommend(metrics, scheduleExceptions);
-        recommendationStore.save(recommendation);
+        persistIfNewest(recommendation);
         LOG.infof("Daily recommendation for %s: readiness=%s, score=%d, restDay=%s, primarySession=%s",
                 recommendation.date(),
                 recommendation.readiness(),
@@ -87,5 +88,40 @@ public class TrainingCoach {
      */
     public Optional<TrainingRecommendation> latestRecommendation() {
         return recommendationStore.loadLatest();
+    }
+
+    private void persistIfNewest(TrainingRecommendation candidate) {
+        synchronized (publicationLock) {
+            Optional<TrainingRecommendation> latest = recommendationStore.loadLatest();
+            if (latest.isPresent() && !isNotOlder(candidate, latest.get())) {
+                TrainingRecommendation newer = latest.get();
+                LOG.infof("Keeping newer stored recommendation (date=%s, generatedAt=%s); "
+                                + "discarding older result (date=%s, generatedAt=%s)",
+                        newer.date(), newer.generatedAt(), candidate.date(), candidate.generatedAt());
+                return;
+            }
+            recommendationStore.save(candidate);
+        }
+    }
+
+    private static boolean isNotOlder(
+            TrainingRecommendation candidate, TrainingRecommendation existing) {
+        if (candidate.date() == null) {
+            return false;
+        }
+        if (existing.date() == null) {
+            return true;
+        }
+        int dateComparison = candidate.date().compareTo(existing.date());
+        if (dateComparison != 0) {
+            return dateComparison > 0;
+        }
+        if (existing.generatedAt() == null) {
+            return true;
+        }
+        if (candidate.generatedAt() == null) {
+            return false;
+        }
+        return !candidate.generatedAt().isBefore(existing.generatedAt());
     }
 }
