@@ -6,6 +6,7 @@ import dev.schaefer.runalyze.mcp.config.ReadinessConfig;
 import dev.schaefer.runalyze.mcp.config.RecommendationEngineSettings;
 import dev.schaefer.runalyze.mcp.config.WeeklyRhythm;
 import dev.schaefer.runalyze.mcp.domain.ActivitySummary;
+import dev.schaefer.runalyze.mcp.domain.HealthIssue;
 import dev.schaefer.runalyze.mcp.domain.HrvHistory;
 import dev.schaefer.runalyze.mcp.domain.HrvMetrics;
 import dev.schaefer.runalyze.mcp.domain.MetricGroup;
@@ -120,9 +121,13 @@ public class RecommendationEngine implements RecommendationGenerator {
         addTrendComponent(scoredComponents, hrvTrend);
 
         List<MetricGroup> missingMetrics = missingMetrics(metrics, scoredComponents);
+        List<HealthIssue> activeHealthIssues = metrics.activeHealthIssues();
+        boolean healthRestDay = !activeHealthIssues.isEmpty();
         ScheduleExceptionResolver.Resolution resolution =
                 scheduleExceptionResolver.resolve(date, scheduleExceptions);
-        boolean noSessionDay = resolution.restDay() || resolution.sport() == null;
+        boolean noSessionDay = healthRestDay
+                || resolution.restDay()
+                || resolution.sport() == null;
         if (!noSessionDay) {
             List<MetricGroup> missingRequired = config.requiredMetrics().stream()
                     .filter(missingMetrics::contains)
@@ -183,7 +188,21 @@ public class RecommendationEngine implements RecommendationGenerator {
                                 component.assessment()))
                         .toList();
 
-        SessionPlan plan = planSession(date, readiness, rationale, resolution);
+        SessionPlan plan;
+        String summary;
+        if (healthRestDay) {
+            addHealthIssueRationale(activeHealthIssues, rationale);
+            plan = new SessionPlan(true, null, null, null);
+            summary = messages.text("summary.healthRestDay");
+        } else {
+            plan = planSession(date, readiness, rationale, resolution);
+            summary = messages.recommendationSummary(
+                    readiness,
+                    plan.restDay(),
+                    plan.primarySession(),
+                    plan.omittedSession(),
+                    plan.scheduleDeviation());
+        }
         rationale.add(messages.text("rationale.disclaimer"));
 
         return new TrainingRecommendation(
@@ -192,12 +211,7 @@ public class RecommendationEngine implements RecommendationGenerator {
                 score,
                 readinessSource,
                 plan.restDay(),
-                messages.recommendationSummary(
-                        readiness,
-                        plan.restDay(),
-                        plan.primarySession(),
-                        plan.omittedSession(),
-                        plan.scheduleDeviation()),
+                summary,
                 rationale,
                 components,
                 trends,
@@ -206,7 +220,22 @@ public class RecommendationEngine implements RecommendationGenerator {
                 plan.omittedSession(),
                 plan.scheduleDeviation(),
                 List.of(),
-                clock.instant());
+                clock.instant(),
+                activeHealthIssues);
+    }
+
+    private void addHealthIssueRationale(List<HealthIssue> issues, List<String> rationale) {
+        rationale.add(messages.text("rationale.healthRestDay"));
+        for (HealthIssue issue : issues) {
+            String period = issue.endDate() == null
+                    ? messages.format("rationale.healthIssue.period.open", issue.startDate())
+                    : messages.format(
+                            "rationale.healthIssue.period.closed",
+                            issue.startDate(),
+                            issue.endDate());
+            rationale.add(messages.format(
+                    "rationale.healthIssue", issue.displayType(), issue.title(), period));
+        }
     }
 
     private void scoreMetricComponents(

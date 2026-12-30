@@ -1,0 +1,42 @@
+{
+  "items": [
+    {
+      "id": 42,
+      "type": "illness",
+      "type_label": "Krankheit",
+      "start_date": "2026-12-20",
+      "end_date": null,
+      "is_current": true,
+      "number_of_days": 10,
+      "title": "Erkältung",
+      "note": null,
+      "body_party": "Ganzkörper",
+      "disease_label": "Grippe",
+      "source": "Manual",
+      "created_at": null,
+      "latest_pain_level": null,
+      "average_pain_level": null,
+      "pain_level_range": null,
+      "pain_level_history": []
+    },
+    {
+      "id": 41,
+      "type": "injury",
+      "type_label": "Verletzung",
+      "start_date": "2026-12-01",
+      "end_date": "2026-12-10",
+      "is_current": false,
+      "number_of_days": 10,
+      "title": "Fußverletzung",
+      "note": null,
+      "body_party": "Fuß",
+      "disease_label": null,
+      "source": "Manual",
+      "created_at": null,
+      "latest_pain_level": null,
+      "average_pain_level": null,
+      "pain_level_range": null,
+      "pain_level_history": []
+    }
+  ]
+}

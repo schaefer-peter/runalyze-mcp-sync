@@ -165,7 +165,8 @@ public class TrainingCoach {
                 recommendation.omittedSession(),
                 recommendation.scheduleDeviation(),
                 recommendation.optionalSessions(),
-                generatedAt);
+                generatedAt,
+                recommendation.activeHealthIssues());
     }
 
     private record PublicationOrder(LocalDate date, Instant generatedAt, long sequence) {

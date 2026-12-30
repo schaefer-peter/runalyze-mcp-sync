@@ -70,17 +70,20 @@ running, kettlebell, bodyweight and yoga.
    schedule in `COACH_TIMEZONE` (default daily at 06:00). The same operation is exposed manually via
    `POST /api/coach/trigger`.
 2. `RunalyzeMetricsProvider` calls the verified Runalyze MCP tools (`get_sleep_summary`,
-   `get_hrv_trend`, `get_calculations`, `get_activities`) through the official MCP SDK, mapping
-   today's metrics, the seven completed trend days (`D-7`..`D-1`) and recent activities.
+   `get_hrv_trend`, `get_calculations`, `get_activities`, `get_health_diseases`) through the
+   official MCP SDK, mapping today's metrics, the seven completed trend days (`D-7`..`D-1`), recent
+   activities and health disease/injury entries overlapping today.
 3. `RecommendationEngine` combines sleep, HRV, Runalyze load values, seven-day sleep/HRV trends and
    a configurable hard-session penalty into a readiness score (or prefers a verified Runalyze
    provided readiness value when present). It exposes component assessments, rationale, missing
    metric groups, a localized not-medical-advice disclaimer, the configured weekly-rhythm session,
-   structured baseline/recommended doses and adjustment reasons.
-4. Rest days and skip/move-out schedule-exception days produce a recommendation with no primary
-   session and do not require required metric groups. Other days require the configured metric
-   groups; missing required data raises HTTP 409 on manual trigger and leaves the previous
-   recommendation untouched.
+   structured baseline/recommended doses and adjustment reasons. Active health entries force a rest
+   day (overriding rhythm and schedule exceptions) while readiness remains biometrically computed;
+   active entries are exposed as `activeHealthIssues`.
+4. Rest days, active-health rest days and skip/move-out schedule-exception days produce a
+   recommendation with no primary session and do not require required metric groups. Other days
+   require the configured metric groups; missing required data raises HTTP 409 on manual trigger
+   and leaves the previous recommendation untouched.
 5. If required data is missing on a scheduled run, the scheduler retries at configured retry times
    until the deadline; after the deadline the previous recommendation remains visible. Publication
    is ordered by generation start time plus a monotonic sequence so late older runs cannot overwrite
@@ -279,8 +282,8 @@ Recommendation responses contain `date`, `readiness`, `readinessScore`, `readine
 `restDay`, localized `summary`, `rationale` (including component assessments, trend coverage,
 missing optional groups, provisional baseline notice and the localized not-medical-advice
 disclaimer), `components`, `trends`, `missingMetrics`, `primarySession` (with typed `dose`,
-`baselineDose` and `adjustmentReasons`), `omittedSession`, `scheduleDeviation`, `optionalSessions`
-and `generatedAt`.
+`baselineDose` and `adjustmentReasons`), `omittedSession`, `scheduleDeviation`, `optionalSessions`,
+`generatedAt` and `activeHealthIssues`.
 
 ## Configuration
 

@@ -186,6 +186,7 @@ public class FakeRunalyzeMcpServer implements QuarkusTestResourceLifecycleManage
             case "get_hrv_trend" -> fixture("hrv-trend-response.json");
             case "get_calculations" -> fixture("calculations-response.json");
             case "get_activities" -> fixture("activities-response.json");
+            case "get_health_diseases" -> fixture("health-diseases-response.json");
             default -> throw new IllegalArgumentException("Unknown fake tool: " + toolName);
         };
     }
